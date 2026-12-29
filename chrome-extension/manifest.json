@@ -1,9 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "InkLeaf Reader",
-  "short_name": "InkLeaf",
+  "default_locale": "en",
+  "name": "__MSG_extName__",
+  "short_name": "__MSG_extShortName__",
   "version": "1.0.0",
-  "description": "Local-first dark EPUB bookshelf & reader in Chrome. Native DOM rendering works seamlessly with Ask Gemini text selection and screenshots.",
+  "description": "__MSG_extDescription__",
   "permissions": [
     "tabs",
     "storage"
@@ -36,7 +37,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Open InkLeaf Reader",
+    "default_title": "__MSG_actionTitle__",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

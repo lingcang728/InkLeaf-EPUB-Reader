@@ -1,4 +1,4 @@
-// InkLeaf Standalone Bookshelf & EPUB Dark Reader (Zero External Dependencies)
+// InkLeaf Reader (墨叶阅读) — Local-First Bilingual (ZH / EN) EPUB Bookshelf & Dark Reader
 // Low-memory streaming Blob architecture + native top-level DOM for Chrome Ask Gemini.
 (() => {
   'use strict';
@@ -9,6 +9,7 @@
   const TOC_STORE = 'toc';
   const FILES_STORE = 'files';
   const THEME_KEY = 'inkleaf-theme';
+  const LANG_KEY = 'inkleaf-lang';
   const LOCAL_PROGRESS_PREFIX = 'inkleaf-prog:';
   const EXT_CHANNEL = 'inkleaf-ext';
   const SHELF_BATCH_SIZE = 36;
@@ -17,7 +18,7 @@
 
   // ==================== PRO & GUMROAD BILLING CONFIG ====================
   // Fill in gumroadProductId & gumroadCheckoutUrl once your Gumroad product is created
-  // (remember to enable "Generate a unique license key per sale" on Gumroad).
+  // (enable "Generate a unique license key per sale" in Gumroad settings).
   // While gumroadProductId is empty, all Pro features stay unlocked.
   const PRO_CONFIG = Object.assign(
     {
@@ -30,14 +31,358 @@
     window.__INKLEAF_PRO_CONFIG__ || {},
   );
 
+  // ==================== BILINGUAL I18N DICTIONARY (ZH / EN) ====================
+  const I18N = {
+    zh: {
+      brandName: '墨叶阅读',
+      docTitleEmpty: '墨叶阅读 · EPUB 书架',
+      docTitleShelf: '墨叶阅读 · 我的书架 ({count})',
+      docTitleReader: '{title} · 墨叶阅读',
+      countBooks: '{count} 本书',
+      countBookSingle: '1 本书',
+      searchPlaceholder: '搜索书名或作者…',
+      themeDark: '深色',
+      themeLight: '浅色',
+      themeSysDark: '系统(深)',
+      themeSysLight: '系统(浅)',
+      themeTitle: '切换深色 / 跟随系统 / 浅色',
+      langToggleTitle: 'Switch to English',
+      btnFolderImport: '导入文件夹',
+      btnFolderTitle: '扫描整个文件夹（含子目录）批量挑选导入 EPUB',
+      btnFileImport: '+ 导入文件',
+      recentEyebrow: '最近阅读',
+      btnContinue: '继续阅读',
+      btnStart: '开始阅读',
+      btnJump: '选章节 / 重要位置',
+      emptyTitle: '导入你的 EPUB 书库',
+      emptyDesc:
+        '支持直接导入整个书库文件夹，或拖入任意 .epub 文件 / 文件夹。正文以原生网页 DOM 渲染，打开 Chrome 右侧 Gemini 即可直接划词提问或截图框选，无需启动本地服务。',
+      emptyFolderBtn: '导入整个文件夹',
+      emptyFileBtn: '选择 .epub 文件',
+      emptyNote:
+        '流式按需解析，一次导入上百本也能保持低内存占用；所有数据均保留在浏览器本地，绝不上传。',
+      sectionAllBooks: '全部书籍 ({count})',
+      sectionSearchResult: '搜索结果 ({shown}/{total})',
+      sectionHint: '支持直接拖入 .epub 文件或整个文件夹',
+      btnLoadMore: '显示更多书籍（剩余 {n} 本）',
+      shelfNoMatch: '没有找到匹配的书籍',
+      cardContinue: '继续读',
+      cardStart: '开始读',
+      cardJump: '章节/位置',
+      cardDelete: '删除',
+      cardDeleteTitle: '从书架删除',
+      cardLocalEpub: '本地 EPUB',
+      spotNotStarted: '尚未开始 · 共 {total} 章',
+      spotChapter: '第 {ch}/{total} 章 · {title}',
+      recentBookmarksMeta: '{n} 处重要位置',
+      timeUnread: '未阅读',
+      timeJustNow: '刚刚',
+      timeMinAgo: '{n} 分钟前',
+      timeHourAgo: '{n} 小时前',
+      btnBackShelf: '← 书架',
+      btnBackShelfTitle: '保存进度并返回书架',
+      btnTocTitle: '目录与重要位置',
+      btnPrevTitle: '上一章 (←)',
+      btnNextTitle: '下一章 (→)',
+      btnZoomOutTitle: '缩小字号',
+      btnZoomInTitle: '放大字号',
+      btnAddBookmark: '★ 标记位置',
+      btnAddBookmarkTitle: '把当前位置或划选句标为重要位置（方便下次直接跳到这里）',
+      tabToc: '目录',
+      tabBookmarks: '重要位置',
+      btnDrawerAddBm: '+ 标记当前位置为重要位置',
+      btnFooterPrev: '← 上一章',
+      btnFooterNext: '下一章 →',
+      bmEmptyDrawer:
+        '暂无重要位置。\n点击上方按钮或顶栏「★ 标记位置」，可记录当前阅读行或选中的句子。',
+      bmEmptyModal:
+        '这本书还没有标记「重要位置」。阅读时点右上角「★ 标记位置」即可收藏任意段落或划选句。',
+      bmModalTitle: '标记为重要位置',
+      bmPreviewLabel: '位置摘录',
+      bmNoteLabel: '备注（可选，方便在书架快速识别）',
+      bmNotePlaceholder: '例如：核心论点、第二部分开头、重点概念…',
+      btnCancel: '取消',
+      btnSaveSpot: '保存位置',
+      jumpTabChapters: '目录章节',
+      jumpResume: '从上次进度继续',
+      jumpFromStart: '从头开始阅读',
+      jumpLoadingToc: '正在读取目录…',
+      jumpProgressSub: '{spot} · 进度 {pct}%',
+      batchTitle: '从「{source}」批量导入 EPUB',
+      batchSub: '共扫描到 {total} 本（{size}）',
+      batchSubWithDup: '共扫描到 {total} 本（{size}） · 其中 {dup} 本已在书架',
+      batchFilterPlaceholder: '筛选文件名或子目录…',
+      batchSelectNew: '全选新书',
+      batchSelectNone: '全不选',
+      batchTagExists: '已在书架',
+      batchNoMatch: '没有匹配的 .epub 文件',
+      batchSummary: '已选 {sel} / {total} 本（{size}）',
+      batchStartBtn: '一键导入 {n} 本',
+      batchStartEmpty: '请选择书籍',
+      batchProgressTitle: '正在导入 {cur} / {total} · {name}',
+      batchProgressDetail: '新增 {added} 本 · 更新/去重 {updated} 本',
+      batchProgressFailed: ' · 失败 {failed} 本',
+      batchProgressHint: '逐本解析完立即释放内存，可放心导入上百本书',
+      batchAbortBtn: '停止剩余',
+      batchAborting: '正在停止…',
+      batchDonePrefix: '批量导入完成：',
+      batchDoneAdded: '新增 {n} 本',
+      batchDoneUpdated: '更新 {n} 本',
+      batchDoneFailed: '失败 {n} 本',
+      batchDoneAborted: '（已停止剩余）',
+      batchDoneNone: '无新增',
+      batchDoneJoiner: '，',
+      dropOverlay: '松开鼠标导入 EPUB 文件或整个文件夹',
+      proBadgeUpgrade: '升级 Pro {price}',
+      proBadgeUnlocked: 'Pro 已激活',
+      proModalTitle: '墨叶阅读 Pro',
+      proDefaultReason: '一次性买断，永久解锁无限本地书架与文件夹批量导入',
+      proEyebrow: '早鸟一次性买断 · 无订阅',
+      proBuyBtn: '前往 Gumroad 买断',
+      proPerk1: '无限本地书架（免费版可存 {max} 本书）',
+      proPerk2: '一键导入整个文件夹（递归扫描百本 EPUB，低内存流式入库）',
+      proPerk3: '无限重要位置 / 书签（免费版每本书可标 {max} 处）',
+      proPerk4: '一次买断终身有效，后续新功能免费更新',
+      proKeyLabel: '已购买？输入 Gumroad 邮件中的 License Key 激活：',
+      proKeyPlaceholder: '例如：XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX',
+      proActivateBtn: '激活',
+      proVerifyingBtn: '验证中…',
+      proUnlockedDefault: '已激活 墨叶阅读 Pro（永久买断）',
+      proUnlockedEmail: '已激活 墨叶阅读 Pro（{email}）',
+      proDeactivateBtn: '解除此设备激活',
+      proLimitBooks:
+        '免费版书架最多保存 {max} 本书（当前已有 {cur} 本）。可删除旧书腾出空间，或一次性买断 Pro 解锁无限书架。',
+      proLimitFolder: '一键导入整个文件夹与批量导入为 Pro 买断功能（早鸟 {price} 永久解锁）。',
+      proLimitBookmarks:
+        '免费版每本书最多标记 {max} 处重要位置。升级 Pro（{price} 一次性买断）即可无限标记。',
+      proActivatedMsg: '激活成功！已永久解锁 墨叶阅读 Pro。',
+      proActivatedToast: '已解锁 墨叶阅读 Pro，畅享无限书架与文件夹导入',
+      proConfirmDeactivate:
+        '确定解除当前浏览器的 Pro 激活状态吗？（随时可用原 License Key 重新激活）',
+      proDeactivatedToast: '已解除本机 Pro 激活',
+      proInvalidKey: '请输入 Gumroad 邮件中的 License Key',
+      proInvalidOrRefunded: '激活码无效或已退款，请检查后重试',
+      proWebFallbackErr: '请在已安装 墨叶阅读 / InkLeaf Reader 插件的标签页中完成激活验证',
+      toastNoEpub: '未找到 .epub 电子书文件',
+      toastParsing: '正在解析 {name} …',
+      toastImported: '已导入《{title}》',
+      toastOpening: '正在打开《{title}》…',
+      toastNotFound: '未找到该书本地文件，请重新导入',
+      toastOpenFailed: '打开失败：{err}',
+      toastParseFailed: '解析失败',
+      toastConfirmDelete: '确定从本地书架移除《{title}》吗？阅读进度与书签也将一并删除。',
+      toastDeleted: '已删除《{title}》',
+      toastDeleteFailed: '删除失败，请重试',
+      toastBmSaved: '已标记为重要位置（书架可直接从此开始）',
+      toastBmRemoved: '已删除该重要位置',
+      toastExtReceiving: '正在从插件接收 EPUB 文件…',
+      toastExtImporting: '正在从插件导入 {name} …',
+      toastExtFailed: '插件读取本地文件失败，请直接把 .epub 拖入本页',
+      fallbackSection: '第 {n} 节',
+      fallbackChapter: '第 {n} 章',
+      fallbackUntitled: '未命名书籍',
+      fallbackEmptyChapter: '（该章节内容为空）',
+      fallbackMarkedSpot: '已标记位置',
+      sourceSelectedFiles: '所选文件',
+      sourceSelectedFolder: '所选文件夹',
+      sourceDroppedFiles: '拖入文件',
+      sourceDroppedFolder: '拖入文件夹',
+      errInvalidZip: '无效的 EPUB/ZIP 文件',
+      errCorruptZip: '损坏的 ZIP 目录结构',
+      errUnsupportedZip: '不支持的 ZIP 压缩方式: {m}',
+      errMissingOpf: '未找到 EPUB 清单文件 (.opf)',
+      errUnreadableOpf: '无法读取 OPF 清单文件',
+      errNoChapters: '未能提取到可读章节（文件可能受 DRM 加密或已损坏）',
+    },
+    en: {
+      brandName: 'InkLeaf Reader',
+      docTitleEmpty: 'InkLeaf Reader · EPUB Shelf',
+      docTitleShelf: 'InkLeaf Reader · My Shelf ({count})',
+      docTitleReader: '{title} · InkLeaf Reader',
+      countBooks: '{count} books',
+      countBookSingle: '1 book',
+      searchPlaceholder: 'Search title or author…',
+      themeDark: 'Dark',
+      themeLight: 'Light',
+      themeSysDark: 'System (Dark)',
+      themeSysLight: 'System (Light)',
+      themeTitle: 'Switch Dark / System / Light',
+      langToggleTitle: '切换到中文',
+      btnFolderImport: 'Import Folder',
+      btnFolderTitle: 'Scan a folder and its subfolders to batch-import EPUBs',
+      btnFileImport: '+ Import File',
+      recentEyebrow: 'Recently Read',
+      btnContinue: 'Continue Reading',
+      btnStart: 'Start Reading',
+      btnJump: 'Chapters & Spots',
+      emptyTitle: 'Import your EPUB library',
+      emptyDesc:
+        "Import an entire folder or drag and drop any .epub files or folders here. Books render as native DOM — open Chrome's Ask Gemini sidebar to ask about selected text or screenshots, with no local server needed.",
+      emptyFolderBtn: 'Import Folder',
+      emptyFileBtn: 'Choose .epub File',
+      emptyNote:
+        'Streamed on demand to keep memory low even with hundreds of books. Everything stays local in your browser and is never uploaded.',
+      sectionAllBooks: 'All Books ({count})',
+      sectionSearchResult: 'Search Results ({shown}/{total})',
+      sectionHint: 'Drop .epub files or folders anywhere to import',
+      btnLoadMore: 'Show more books ({n} remaining)',
+      shelfNoMatch: 'No matching books found',
+      cardContinue: 'Continue',
+      cardStart: 'Read',
+      cardJump: 'Chapters/Spots',
+      cardDelete: 'Remove',
+      cardDeleteTitle: 'Remove from shelf',
+      cardLocalEpub: 'Local EPUB',
+      spotNotStarted: 'Not started · {total} chapters',
+      spotChapter: 'Ch. {ch}/{total} · {title}',
+      recentBookmarksMeta: '{n} saved spots',
+      timeUnread: 'Unread',
+      timeJustNow: 'Just now',
+      timeMinAgo: '{n}m ago',
+      timeHourAgo: '{n}h ago',
+      btnBackShelf: '← Shelf',
+      btnBackShelfTitle: 'Save progress and return to shelf',
+      btnTocTitle: 'Contents & Saved Spots',
+      btnPrevTitle: 'Previous chapter (←)',
+      btnNextTitle: 'Next chapter (→)',
+      btnZoomOutTitle: 'Decrease font size',
+      btnZoomInTitle: 'Increase font size',
+      btnAddBookmark: '★ Save Spot',
+      btnAddBookmarkTitle: 'Bookmark this position or selection so you can jump back anytime',
+      tabToc: 'Contents',
+      tabBookmarks: 'Saved Spots',
+      btnDrawerAddBm: '+ Save current spot',
+      btnFooterPrev: '← Previous',
+      btnFooterNext: 'Next →',
+      bmEmptyDrawer:
+        'No saved spots yet.\nClick the button above or "★ Save Spot" in the top bar to save your current line or selected text.',
+      bmEmptyModal:
+        'No saved spots in this book yet. Click "★ Save Spot" in the top-right while reading to save any passage or selection.',
+      bmModalTitle: 'Save Spot',
+      bmPreviewLabel: 'Excerpt',
+      bmNoteLabel: 'Note (optional, helps identify it on your shelf)',
+      bmNotePlaceholder: 'e.g., Key argument, Part II opening, core concept…',
+      btnCancel: 'Cancel',
+      btnSaveSpot: 'Save Spot',
+      jumpTabChapters: 'Chapters',
+      jumpResume: 'Resume from last position',
+      jumpFromStart: 'Start from beginning',
+      jumpLoadingToc: 'Loading contents…',
+      jumpProgressSub: '{spot} · {pct}% read',
+      batchTitle: 'Batch import EPUBs from "{source}"',
+      batchSub: 'Found {total} books ({size})',
+      batchSubWithDup: 'Found {total} books ({size}) · {dup} already on shelf',
+      batchFilterPlaceholder: 'Filter by filename or subfolder…',
+      batchSelectNew: 'Select new',
+      batchSelectNone: 'Select none',
+      batchTagExists: 'On shelf',
+      batchNoMatch: 'No matching .epub files',
+      batchSummary: 'Selected {sel} / {total} ({size})',
+      batchStartBtn: 'Import {n} Books',
+      batchStartEmpty: 'Select books',
+      batchProgressTitle: 'Importing {cur} / {total} · {name}',
+      batchProgressDetail: 'Added {added} · Updated/deduped {updated}',
+      batchProgressFailed: ' · Failed {failed}',
+      batchProgressHint:
+        'Memory is freed after each book, so importing hundreds of EPUBs stays lightweight',
+      batchAbortBtn: 'Stop Remaining',
+      batchAborting: 'Stopping…',
+      batchDonePrefix: 'Batch import complete: ',
+      batchDoneAdded: '{n} added',
+      batchDoneUpdated: '{n} updated',
+      batchDoneFailed: '{n} failed',
+      batchDoneAborted: ' (stopped remaining)',
+      batchDoneNone: 'nothing new',
+      batchDoneJoiner: ', ',
+      dropOverlay: 'Drop to import EPUB files or folders',
+      proBadgeUpgrade: 'Upgrade Pro {price}',
+      proBadgeUnlocked: 'Pro Active',
+      proModalTitle: 'InkLeaf Reader Pro',
+      proDefaultReason:
+        'One-time purchase for unlimited local shelf storage and batch folder import',
+      proEyebrow: 'Early-Bird Lifetime License · No Subscription',
+      proBuyBtn: 'Buy on Gumroad',
+      proPerk1: 'Unlimited local shelf (Free tier stores up to {max} books)',
+      proPerk2:
+        'One-click folder import (recursive scan for hundreds of EPUBs with low-memory streaming)',
+      proPerk3: 'Unlimited saved spots & bookmarks (Free tier allows {max} per book)',
+      proPerk4: 'Pay once, own forever — includes all future updates',
+      proKeyLabel: 'Already purchased? Enter the License Key from your Gumroad email:',
+      proKeyPlaceholder: 'e.g. XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX',
+      proActivateBtn: 'Activate',
+      proVerifyingBtn: 'Verifying…',
+      proUnlockedDefault: 'InkLeaf Reader Pro active (Lifetime license)',
+      proUnlockedEmail: 'InkLeaf Reader Pro active ({email})',
+      proDeactivateBtn: 'Deactivate on this device',
+      proLimitBooks:
+        'The Free tier supports up to {max} books ({cur} currently saved). Remove older books to free up space, or unlock unlimited storage with a one-time Pro purchase.',
+      proLimitFolder:
+        'Full-folder and batch import is a Pro feature (one-time early-bird purchase at {price}).',
+      proLimitBookmarks:
+        'The Free tier allows up to {max} saved spots per book. Upgrade to Pro ({price} one-time) for unlimited spots.',
+      proActivatedMsg: 'Activated! InkLeaf Reader Pro is now unlocked forever.',
+      proActivatedToast:
+        'InkLeaf Reader Pro unlocked — enjoy unlimited books and folder import',
+      proConfirmDeactivate:
+        'Deactivate Pro on this browser? (You can reactivate anytime with your original License Key.)',
+      proDeactivatedToast: 'Pro deactivated on this device',
+      proInvalidKey: 'Please enter the License Key from your Gumroad email',
+      proInvalidOrRefunded: 'Invalid or refunded license key. Please check and try again.',
+      proWebFallbackErr:
+        'Please complete activation in a tab with the InkLeaf Reader Chrome extension installed',
+      toastNoEpub: 'No .epub files found',
+      toastParsing: 'Parsing {name}…',
+      toastImported: 'Imported "{title}"',
+      toastOpening: 'Opening "{title}"…',
+      toastNotFound: 'Local file not found. Please re-import the book.',
+      toastOpenFailed: 'Failed to open: {err}',
+      toastParseFailed: 'Failed to parse',
+      toastConfirmDelete:
+        'Remove "{title}" from your local shelf? Reading progress and saved spots will also be deleted.',
+      toastDeleted: 'Removed "{title}"',
+      toastDeleteFailed: 'Failed to remove. Please try again.',
+      toastBmSaved: 'Spot saved (you can resume directly from here on your shelf)',
+      toastBmRemoved: 'Saved spot removed',
+      toastExtReceiving: 'Receiving EPUB from extension…',
+      toastExtImporting: 'Importing {name} from extension…',
+      toastExtFailed:
+        "Couldn't read local file via extension. Drag and drop the .epub onto this page instead.",
+      fallbackSection: 'Section {n}',
+      fallbackChapter: 'Chapter {n}',
+      fallbackUntitled: 'Untitled Book',
+      fallbackEmptyChapter: '(Empty chapter)',
+      fallbackMarkedSpot: 'Saved spot',
+      sourceSelectedFiles: 'Selected Files',
+      sourceSelectedFolder: 'Selected Folder',
+      sourceDroppedFiles: 'Dropped Files',
+      sourceDroppedFolder: 'Dropped Folder',
+      errInvalidZip: 'Invalid EPUB/ZIP file',
+      errCorruptZip: 'Corrupted ZIP directory',
+      errUnsupportedZip: 'Unsupported ZIP compression method: {m}',
+      errMissingOpf: 'EPUB package manifest (.opf) not found',
+      errUnreadableOpf: 'Unable to read OPF manifest',
+      errNoChapters: 'No readable chapters found (file may be DRM-protected or corrupted)',
+    },
+  };
+
+  function detectInitialLang() {
+    try {
+      const param = new URLSearchParams(location.search).get('lang');
+      if (param === 'en' || param === 'zh') return param;
+      const saved = localStorage.getItem(LANG_KEY);
+      if (saved === 'en' || saved === 'zh') return saved;
+    } catch {}
+    return /^zh/i.test(navigator.language || '') ? 'zh' : 'en';
+  }
+
   const state = {
-    view: 'shelf', // 'shelf' | 'reader'
-    books: [], // ultra-light meta records only (no TOC arrays, no book bytes)
+    lang: detectInitialLang(),
+    view: 'shelf',
+    books: [],
     searchQuery: '',
     shelfVisibleCount: SHELF_BATCH_SIZE,
     themeMode: localStorage.getItem(THEME_KEY) || 'dark',
-    // Active reader session (lazy chapter + lazy chapter-image decoding)
-    activeBook: null, // { key, title, author, zip, chapters: [{ title, href }], toc, imageMap }
+    activeBook: null,
     activeMeta: null,
     chapterIndex: 0,
     chapterRenderSeq: 0,
@@ -48,16 +393,14 @@
     anchor: null,
     pendingScrollTop: 0,
     pendingFragment: null,
-    // Modals
     jumpBookKey: null,
     jumpTab: 'chapters',
     pendingBookmarkDraft: null,
-    // Batch / folder import state
-    batchItems: [], // [{ id, file, name, relPath, size, exists, selected }]
+    batchItems: [],
     batchFilter: '',
     batchRunning: false,
     batchAborted: false,
-    // Extension bridge & Pro license state
+    batchSourceLabel: '',
     extConnected: false,
     proUnlocked: false,
     proEmail: '',
@@ -66,6 +409,17 @@
     transfers: new Map(),
   };
 
+  function t(key, vars) {
+    const table = I18N[state.lang] || I18N.en;
+    let str = table[key] !== undefined ? table[key] : I18N.en[key] || key;
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) {
+        str = str.replaceAll('{' + k + '}', String(v));
+      }
+    }
+    return str;
+  }
+
   const els = {
     fileInput: document.getElementById('file-input'),
     folderInput: document.getElementById('folder-input'),
@@ -73,8 +427,10 @@
     readerView: document.getElementById('reader-view'),
     // Shelf
     shelfMain: document.getElementById('shelf-main'),
+    brandName: document.getElementById('brand-name'),
     shelfCountPill: document.getElementById('shelf-count-pill'),
     btnProBadge: document.getElementById('btn-pro-badge'),
+    btnLangShelf: document.getElementById('btn-lang-shelf'),
     btnFolderTrigger: document.getElementById('btn-folder-trigger'),
     btnEmptyFolder: document.getElementById('btn-empty-folder'),
     shelfSearchWrap: document.getElementById('shelf-search-wrap'),
@@ -129,6 +485,7 @@
     btnZoomIn: document.getElementById('btn-zoom-in'),
     zoomLabel: document.getElementById('zoom-label'),
     btnAddBookmark: document.getElementById('btn-add-bookmark'),
+    btnLangReader: document.getElementById('btn-lang-reader'),
     btnThemeReader: document.getElementById('btn-theme-reader'),
     progressFill: document.getElementById('read-progress-fill'),
     workspace: document.getElementById('workspace'),
@@ -167,6 +524,10 @@
     btnProClose: document.getElementById('btn-pro-close'),
     proPriceValue: document.getElementById('pro-price-value'),
     btnProBuy: document.getElementById('btn-pro-buy'),
+    proPerk1: document.getElementById('pro-perk-1'),
+    proPerk2: document.getElementById('pro-perk-2'),
+    proPerk3: document.getElementById('pro-perk-3'),
+    proPerk4: document.getElementById('pro-perk-4'),
     proActivateForm: document.getElementById('pro-activate-form'),
     proKeyInput: document.getElementById('pro-key-input'),
     btnProActivate: document.getElementById('btn-pro-activate'),
@@ -178,6 +539,63 @@
     dropOverlay: document.getElementById('drop-overlay'),
     toast: document.getElementById('toast'),
   };
+
+  function applyLanguage() {
+    document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
+    const nextBtnLabel = state.lang === 'zh' ? 'EN' : '中';
+    els.btnLangShelf.textContent = nextBtnLabel;
+    els.btnLangReader.textContent = nextBtnLabel;
+
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const key = el.getAttribute('data-i18n');
+      if (key) el.textContent = t(key);
+    });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+      const key = el.getAttribute('data-i18n-placeholder');
+      if (key) el.setAttribute('placeholder', t(key));
+    });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+      const key = el.getAttribute('data-i18n-title');
+      if (key) el.setAttribute('title', t(key));
+    });
+
+    els.proPerk1.textContent = t('proPerk1', { max: PRO_CONFIG.freeMaxBooks });
+    els.proPerk2.textContent = t('proPerk2');
+    els.proPerk3.textContent = t('proPerk3', { max: PRO_CONFIG.freeMaxBookmarks });
+    els.proPerk4.textContent = t('proPerk4');
+
+    applyTheme();
+    updateProUi();
+    if (state.view === 'shelf') {
+      renderShelf();
+    } else if (state.activeBook) {
+      document.title = t('docTitleReader', { title: state.activeBook.title });
+      renderReaderBookmarks();
+    }
+    if (!els.batchModal.hidden && !state.batchRunning) {
+      updateBatchModalHeader();
+      renderBatchList();
+    }
+    if (!els.jumpModal.hidden && state.jumpBookKey) {
+      const meta = state.books.find((b) => b.key === state.jumpBookKey);
+      if (meta) {
+        els.jumpModalSub.textContent = t('jumpProgressSub', {
+          spot: getBookSpotLabel(meta),
+          pct: getBookPercent(meta),
+        });
+        els.btnJumpResume.textContent = meta.progress ? t('jumpResume') : t('jumpFromStart');
+        renderJumpBookmarks(meta);
+      }
+    }
+  }
+
+  function toggleLanguage() {
+    state.lang = state.lang === 'zh' ? 'en' : 'zh';
+    try {
+      localStorage.setItem(LANG_KEY, state.lang);
+    } catch {}
+    applyLanguage();
+  }
 
   // ==================== 1. UTILITIES ====================
   let toastTimer = null;
@@ -204,13 +622,14 @@
   }
 
   function formatRelativeTime(ts) {
-    if (!ts) return '未阅读';
+    if (!ts) return t('timeUnread');
     const diff = Date.now() - ts;
-    if (diff < 60 * 1000) return '刚刚';
-    if (diff < 60 * 60 * 1000) return Math.floor(diff / 60000) + ' 分钟前';
-    if (diff < 24 * 60 * 60 * 1000) return Math.floor(diff / 3600000) + ' 小时前';
+    if (diff < 60 * 1000) return t('timeJustNow');
+    if (diff < 60 * 60 * 1000) return t('timeMinAgo', { n: Math.floor(diff / 60000) });
+    if (diff < 24 * 60 * 60 * 1000) return t('timeHourAgo', { n: Math.floor(diff / 3600000) });
     const d = new Date(ts);
-    return (d.getMonth() + 1) + '月' + d.getDate() + '日';
+    if (state.lang === 'zh') return (d.getMonth() + 1) + '月' + d.getDate() + '日';
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   }
 
   function cleanText(str, maxLen) {
@@ -247,10 +666,10 @@
     wrap.className = 'fallback-cover';
     const mark = document.createElement('div');
     mark.className = 'fallback-cover-mark';
-    mark.textContent = (title || '书').trim().slice(0, 1).toUpperCase();
+    mark.textContent = (title || 'B').trim().slice(0, 1).toUpperCase();
     const label = document.createElement('div');
     label.className = 'fallback-cover-title';
-    label.textContent = title || '未命名书籍';
+    label.textContent = title || t('fallbackUntitled');
     wrap.appendChild(mark);
     wrap.appendChild(label);
     return wrap;
@@ -261,7 +680,7 @@
     if (coverDataUrl) {
       const img = document.createElement('img');
       img.src = coverDataUrl;
-      img.alt = title || '封面';
+      img.alt = title || 'Cover';
       img.loading = 'lazy';
       img.decoding = 'async';
       container.appendChild(img);
@@ -282,7 +701,8 @@
   function requestFromExtension(type, payload, timeoutMs = 8000) {
     return new Promise((resolve) => {
       if (!state.extConnected) return resolve(null);
-      const requestId = 'req-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+      const requestId =
+        'req-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
       const timer = setTimeout(() => {
         state.pendingExtRequests.delete(requestId);
         resolve(null);
@@ -304,7 +724,11 @@
       if (!raw) return null;
       const rec = JSON.parse(raw);
       if (!rec || !rec.unlocked) return null;
-      if (PRO_CONFIG.gumroadProductId && rec.productId && rec.productId !== PRO_CONFIG.gumroadProductId) {
+      if (
+        PRO_CONFIG.gumroadProductId &&
+        rec.productId &&
+        rec.productId !== PRO_CONFIG.gumroadProductId
+      ) {
         return null;
       }
       return rec;
@@ -327,10 +751,10 @@
     }
     els.btnProBadge.hidden = false;
     if (state.proUnlocked) {
-      els.btnProBadge.textContent = 'Pro 已激活';
+      els.btnProBadge.textContent = t('proBadgeUnlocked');
       els.btnProBadge.classList.add('unlocked');
     } else {
-      els.btnProBadge.textContent = '升级 Pro ' + PRO_CONFIG.priceLabel;
+      els.btnProBadge.textContent = t('proBadgeUpgrade', { price: PRO_CONFIG.priceLabel });
       els.btnProBadge.classList.remove('unlocked');
     }
   }
@@ -355,8 +779,7 @@
   }
 
   function openProModal(reasonText) {
-    els.proModalReason.textContent =
-      reasonText || '一次性买断，永久解锁无限本地书架与文件夹批量导入';
+    els.proModalReason.textContent = reasonText || t('proDefaultReason');
     els.proPriceValue.textContent = PRO_CONFIG.priceLabel;
     if (PRO_CONFIG.gumroadCheckoutUrl) {
       els.btnProBuy.href = PRO_CONFIG.gumroadCheckoutUrl;
@@ -371,8 +794,8 @@
       els.proActivateForm.hidden = true;
       els.proUnlockedBox.hidden = false;
       els.proUnlockedInfo.textContent = state.proEmail
-        ? '已激活 InkLeaf Reader Pro（' + state.proEmail + '）'
-        : '已激活 InkLeaf Reader Pro（永久买断）';
+        ? t('proUnlockedEmail', { email: state.proEmail })
+        : t('proUnlockedDefault');
     } else {
       els.proActivateForm.hidden = false;
       els.proUnlockedBox.hidden = true;
@@ -390,9 +813,8 @@
 
   async function verifyLicenseKey(key) {
     const cleanKey = String(key || '').trim();
-    if (!cleanKey) return { valid: false, message: '请输入 Gumroad 邮件中的 License Key' };
+    if (!cleanKey) return { valid: false, message: t('proInvalidKey') };
 
-    // Prefer extension background fetch (zero CORS issues)
     if (state.extConnected) {
       const resp = await requestFromExtension('LICENSE_VERIFY', {
         productId: PRO_CONFIG.gumroadProductId,
@@ -406,7 +828,6 @@
       }
     }
 
-    // Direct fallback (works in web mode or mocked test environments)
     try {
       const res = await fetch('https://api.gumroad.com/v2/licenses/verify', {
         method: 'POST',
@@ -419,7 +840,14 @@
       });
       const data = await res.json().catch(() => ({}));
       const purchase = data && data.purchase ? data.purchase : {};
-      if (res.ok && data && data.success && !purchase.refunded && !purchase.disputed && !purchase.chargebacked) {
+      if (
+        res.ok &&
+        data &&
+        data.success &&
+        !purchase.refunded &&
+        !purchase.disputed &&
+        !purchase.chargebacked
+      ) {
         const record = {
           unlocked: true,
           productId: PRO_CONFIG.gumroadProductId,
@@ -430,12 +858,9 @@
         writeLocalLicense(record);
         return { valid: true, record };
       }
-      return { valid: false, message: data.message || '激活码无效或已退款，请检查后重试' };
+      return { valid: false, message: data.message || t('proInvalidOrRefunded') };
     } catch {
-      return {
-        valid: false,
-        message: '请在已安装 InkLeaf Reader Chrome 插件的标签页中完成激活验证',
-      };
+      return { valid: false, message: t('proWebFallbackErr') };
     }
   }
 
@@ -450,11 +875,11 @@
           : darkMedia.matches;
     document.documentElement.classList.toggle('dark', isDark);
     const labelMap = {
-      dark: '深色',
-      system: darkMedia.matches ? '系统(深)' : '系统(浅)',
-      light: '浅色',
+      dark: t('themeDark'),
+      system: darkMedia.matches ? t('themeSysDark') : t('themeSysLight'),
+      light: t('themeLight'),
     };
-    const label = labelMap[state.themeMode] || '深色';
+    const label = labelMap[state.themeMode] || t('themeDark');
     els.btnThemeShelf.textContent = label;
     els.btnThemeReader.textContent = label;
   }
@@ -469,7 +894,8 @@
   darkMedia.addEventListener('change', applyTheme);
   els.btnThemeShelf.addEventListener('click', cycleTheme);
   els.btnThemeReader.addEventListener('click', cycleTheme);
-  applyTheme();
+  els.btnLangShelf.addEventListener('click', toggleLanguage);
+  els.btnLangReader.addEventListener('click', toggleLanguage);
 
   // ==================== 3. INDEXEDDB V2 (3-STORE SPLIT: META / TOC / FILES) ====================
   let dbPromise = null;
@@ -586,7 +1012,6 @@
   }
 
   function stripLegacyHeavyMeta(meta) {
-    // Keep in-memory shelf objects ultra-lean even for books imported under DB v1
     if (!meta) return meta;
     const copy = { ...meta };
     delete copy.chapters;
@@ -594,10 +1019,10 @@
     return copy;
   }
 
-  // ==================== 4. ON-DEMAND BLOB-SLICED ZIP READER (ZERO FULL-FILE RAM LOAD) ====================
+  // ==================== 4. ON-DEMAND BLOB-SLICED ZIP READER ====================
   async function parseZipFromBlob(blob) {
     const size = blob.size;
-    if (size < 22) throw new Error('无效的 EPUB/ZIP 文件');
+    if (size < 22) throw new Error(t('errInvalidZip'));
 
     const tailLen = Math.min(size, 65557);
     const tailStart = size - tailLen;
@@ -611,12 +1036,12 @@
         break;
       }
     }
-    if (eocdOff === -1) throw new Error('无效的 EPUB/ZIP 文件');
+    if (eocdOff === -1) throw new Error(t('errInvalidZip'));
 
     const entryCount = tailView.getUint16(eocdOff + 10, true);
     const cdSize = tailView.getUint32(eocdOff + 12, true);
     const cdOffset = tailView.getUint32(eocdOff + 16, true);
-    if (cdOffset + cdSize > size) throw new Error('损坏的 ZIP 目录结构');
+    if (cdOffset + cdSize > size) throw new Error(t('errCorruptZip'));
 
     const cdBuf = await blob.slice(cdOffset, cdOffset + cdSize).arrayBuffer();
     const cdBytes = new Uint8Array(cdBuf);
@@ -679,7 +1104,7 @@
         }
         return out;
       }
-      throw new Error('不支持的 ZIP 压缩方式: ' + entry.method);
+      throw new Error(t('errUnsupportedZip', { m: entry.method }));
     }
 
     return { entries, readEntry };
@@ -800,8 +1225,6 @@
     }
   }
 
-  // Lightweight structure parse: reads ONLY container.xml + OPF + nav/ncx (+ optional cover).
-  // Never decompresses chapter HTMLs or inner book images!
   async function parseEpubStructure(blob, fallbackName, { extractCover = false } = {}) {
     const dec = new TextDecoder('utf-8');
     const zip = await parseZipFromBlob(blob);
@@ -820,10 +1243,10 @@
         }
       }
     }
-    if (!opfPath) throw new Error('未找到 EPUB 清单文件 (.opf)');
+    if (!opfPath) throw new Error(t('errMissingOpf'));
 
     const opfBytes = await zip.readEntry(opfPath);
-    if (!opfBytes) throw new Error('无法读取 OPF 清单文件');
+    if (!opfBytes) throw new Error(t('errUnreadableOpf'));
     const opfDoc = new DOMParser().parseFromString(dec.decode(opfBytes), 'application/xml');
 
     const titleNode =
@@ -834,7 +1257,7 @@
     const author = cleanText(creatorNode?.textContent, 100);
 
     const manifest = new Map();
-    const imageMap = new Map(); // lowerFullPath -> { fullPath, mime }
+    const imageMap = new Map();
     let navHref = null;
     const spineEl = opfDoc.getElementsByTagNameNS('*', 'spine')[0];
     let ncxId = spineEl ? spineEl.getAttribute('toc') || null : null;
@@ -896,15 +1319,13 @@
       const idx = chapters.length;
       pathToChapterIdx.set(lower, idx);
       chapters.push({
-        title: '第 ' + (idx + 1) + ' 节',
+        title: t('fallbackSection', { n: idx + 1 }),
         href: full,
+        isGeneric: true,
       });
     }
-    if (!chapters.length) {
-      throw new Error('未能提取到可读章节（文件可能受 DRM 加密或已损坏）');
-    }
+    if (!chapters.length) throw new Error(t('errNoChapters'));
 
-    // Parse TOC (EPUB 3 nav preferred -> EPUB 2 NCX -> fallback chapters)
     let rawToc = [];
     let tocBasePath = opfPath;
     if (navHref) {
@@ -930,8 +1351,9 @@
       const resolved = resolvePath(tocBasePath, rawPath);
       const chapterIndex = pathToChapterIdx.get(resolved.toLowerCase());
       if (chapterIndex === undefined) continue;
-      if (chapters[chapterIndex].title.startsWith('第 ') && entry.label) {
+      if (chapters[chapterIndex].isGeneric && entry.label) {
         chapters[chapterIndex].title = entry.label;
+        chapters[chapterIndex].isGeneric = false;
       }
       toc.push({
         label: entry.label,
@@ -946,22 +1368,28 @@
       });
     }
 
-    return { title, author, chapters, toc, coverDataUrl, imageMap, zip };
+    return {
+      title,
+      author,
+      chapters: chapters.map(({ title: ct, href }) => ({ title: ct, href })),
+      toc,
+      coverDataUrl,
+      imageMap,
+      zip,
+    };
   }
 
-  // On-demand single-chapter sanitizer: decompresses ONLY images referenced by THIS chapter.
   async function loadAndSanitizeChapter(book, chapterIdx) {
     const ch = book.chapters[chapterIdx];
     const rawBytes = await book.zip.readEntry(ch.href);
     if (!rawBytes) {
-      return { html: '<p>（该章节内容为空）</p>', heading: ch.title, objectUrls: [] };
+      return { html: '<p>' + t('fallbackEmptyChapter') + '</p>', heading: ch.title, objectUrls: [] };
     }
     const raw = new TextDecoder('utf-8').decode(rawBytes);
     const doc = new DOMParser().parseFromString(raw, 'text/html');
     doc.querySelectorAll('script,style,iframe,object,embed,link,meta').forEach((n) => n.remove());
 
-    // Collect only images actually needed by this single chapter
-    const neededImgs = new Map(); // lowerFullPath -> elements
+    const neededImgs = new Map();
     doc.body.querySelectorAll('img, image').forEach((el) => {
       const isSvgImage = el.tagName.toLowerCase() === 'image';
       const attrVal = isSvgImage
@@ -1021,13 +1449,13 @@
     });
 
     const heading = cleanText(doc.body.querySelector('h1,h2,h3')?.textContent, 120);
-    if (heading && ch.title.startsWith('第 ')) {
+    if (heading && /^(第 \d+ 节|Section \d+)$/.test(ch.title)) {
       ch.title = heading;
     }
     return { html: doc.body.innerHTML, heading: heading || ch.title, objectUrls };
   }
 
-  // ==================== 5. BOOKSHELF MANAGEMENT (PROGRESSIVE RENDER FOR 100+ BOOKS) ====================
+  // ==================== 5. BOOKSHELF MANAGEMENT ====================
   async function loadLibraryMeta() {
     try {
       const rawAll = await idbGetAllMeta();
@@ -1065,12 +1493,12 @@
 
   function getBookSpotLabel(meta) {
     if (!meta || !meta.progress) {
-      return '尚未开始 · 共 ' + (meta.chapterCount || 0) + ' 章';
+      return t('spotNotStarted', { total: meta.chapterCount || 0 });
     }
     const chIdx = meta.progress.chapterIndex || 0;
     const total = meta.chapterCount || 1;
-    const chTitle = meta.progress.chapterTitle || '第 ' + (chIdx + 1) + ' 章';
-    return '第 ' + (chIdx + 1) + '/' + total + ' 章 · ' + chTitle;
+    const chTitle = meta.progress.chapterTitle || t('fallbackChapter', { n: chIdx + 1 });
+    return t('spotChapter', { ch: chIdx + 1, total, title: chTitle });
   }
 
   function getFilteredBooks() {
@@ -1106,7 +1534,7 @@
 
     const author = document.createElement('div');
     author.className = 'book-card-author';
-    author.textContent = meta.author || meta.fileName || '本地 EPUB';
+    author.textContent = meta.author || meta.fileName || t('cardLocalEpub');
 
     const spot = document.createElement('div');
     spot.className = 'book-card-spot';
@@ -1156,20 +1584,20 @@
     const btnRead = document.createElement('button');
     btnRead.type = 'button';
     btnRead.className = 'card-action-btn primary';
-    btnRead.textContent = meta.progress ? '继续读' : '开始读';
+    btnRead.textContent = meta.progress ? t('cardContinue') : t('cardStart');
     btnRead.addEventListener('click', () => openBookByKey(meta.key));
 
     const btnJump = document.createElement('button');
     btnJump.type = 'button';
     btnJump.className = 'card-action-btn';
-    btnJump.textContent = '章节/位置';
+    btnJump.textContent = t('cardJump');
     btnJump.addEventListener('click', () => openJumpModal(meta.key));
 
     const btnDel = document.createElement('button');
     btnDel.type = 'button';
     btnDel.className = 'danger-btn';
-    btnDel.title = '从书架删除';
-    btnDel.textContent = '删除';
+    btnDel.title = t('cardDeleteTitle');
+    btnDel.textContent = t('cardDelete');
     btnDel.addEventListener('click', () => confirmDeleteBook(meta));
 
     btns.appendChild(btnRead);
@@ -1185,22 +1613,22 @@
 
   function renderShelf() {
     const count = state.books.length;
-    els.shelfCountPill.textContent = count + ' 本书';
+    els.shelfCountPill.textContent =
+      count === 1 ? t('countBookSingle') : t('countBooks', { count });
     els.shelfSearchWrap.hidden = count < 2;
 
     if (count === 0) {
       els.recentBanner.hidden = true;
       els.shelfGridSection.hidden = true;
       els.shelfEmpty.hidden = false;
-      document.title = 'InkLeaf Reader · EPUB 书架';
+      document.title = t('docTitleEmpty');
       return;
     }
 
     els.shelfEmpty.hidden = true;
     els.shelfGridSection.hidden = false;
-    document.title = 'InkLeaf Reader · 我的书架 (' + count + ')';
+    document.title = t('docTitleShelf', { count });
 
-    // Recent banner
     const recent = state.books[0];
     els.recentBanner.hidden = false;
     renderCoverInto(els.recentCover, recent.coverDataUrl, recent.title);
@@ -1209,21 +1637,20 @@
     const bmCount = (recent.bookmarks || []).length;
     els.recentMeta.textContent =
       getBookSpotLabel(recent) +
-      (bmCount ? ' · ' + bmCount + ' 处重要位置' : '') +
+      (bmCount ? ' · ' + t('recentBookmarksMeta', { n: bmCount }) : '') +
       ' · ' +
       formatRelativeTime(recent.updatedAt);
     els.recentProgressFill.style.width = pct + '%';
     els.recentProgressText.textContent = pct + '%';
-    els.btnRecentContinue.textContent = recent.progress ? '继续阅读' : '开始阅读';
+    els.btnRecentContinue.textContent = recent.progress ? t('btnContinue') : t('btnStart');
     els.btnRecentContinue.onclick = () => openBookByKey(recent.key);
     els.btnRecentJump.onclick = () => openJumpModal(recent.key);
 
-    // Progressive batch rendering so 150+ books never bloat DOM
     const q = state.searchQuery.trim();
     const filtered = getFilteredBooks();
     els.shelfSectionTitle.textContent = q
-      ? '搜索结果 (' + filtered.length + '/' + count + ')'
-      : '全部书籍 (' + count + ')';
+      ? t('sectionSearchResult', { shown: filtered.length, total: count })
+      : t('sectionAllBooks', { count });
 
     const limit = Math.min(filtered.length, state.shelfVisibleCount);
     const frag = document.createDocumentFragment();
@@ -1237,7 +1664,7 @@
     const remaining = filtered.length - limit;
     els.shelfLoadMoreWrap.hidden = remaining <= 0;
     if (remaining > 0) {
-      els.btnLoadMore.textContent = '显示更多书籍（剩余 ' + remaining + ' 本）';
+      els.btnLoadMore.textContent = t('btnLoadMore', { n: remaining });
     }
   }
 
@@ -1255,12 +1682,12 @@
     const remaining = filtered.length - nextLimit;
     els.shelfLoadMoreWrap.hidden = remaining <= 0;
     if (remaining > 0) {
-      els.btnLoadMore.textContent = '显示更多书籍（剩余 ' + remaining + ' 本）';
+      els.btnLoadMore.textContent = t('btnLoadMore', { n: remaining });
     }
   }
 
   async function confirmDeleteBook(meta) {
-    if (!window.confirm('确定从本地书架移除《' + meta.title + '》吗？阅读进度与书签也将一并删除。')) {
+    if (!window.confirm(t('toastConfirmDelete', { title: meta.title }))) {
       return;
     }
     try {
@@ -1272,9 +1699,9 @@
         closeReaderToShelf(false);
       }
       await loadLibraryMeta();
-      showToast('已删除《' + meta.title + '》');
+      showToast(t('toastDeleted', { title: meta.title }));
     } catch {
-      showToast('删除失败，请重试');
+      showToast(t('toastDeleteFailed'));
     }
   }
 
@@ -1307,27 +1734,27 @@
       toc: parsed.toc,
     };
 
-    // Store raw Blob directly (Chrome streams it to IndexedDB Blob backing file, avoiding V8 heap duplication)
-    const storeBlob = blob.type === 'application/epub+zip' ? blob : blob.slice(0, blob.size, 'application/epub+zip');
+    const storeBlob =
+      blob.type === 'application/epub+zip'
+        ? blob
+        : blob.slice(0, blob.size, 'application/epub+zip');
     await idbSaveBook(meta, tocRecord, storeBlob);
     return { key, title: parsed.title, existed: Boolean(existing) };
   }
 
-  async function handleIncomingFiles(files, { forcePicker = false, sourceLabel = '本地文件' } = {}) {
+  async function handleIncomingFiles(files, { forcePicker = false, sourceLabel = '' } = {}) {
     const epubs = Array.from(files || []).filter(
       (f) => f && (/\.epub$/i.test(f.name) || f.type === 'application/epub+zip'),
     );
     if (!epubs.length) {
-      showToast('未找到 .epub 电子书文件');
+      showToast(t('toastNoEpub'));
       return;
     }
 
-    // Request persistent browser storage silently so large libraries aren't evicted
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(() => {});
     }
 
-    // Single direct file import -> check Free book limit before persisting a new book
     if (epubs.length === 1 && !forcePicker) {
       const f = epubs[0];
       try {
@@ -1336,49 +1763,61 @@
           const alreadyInShelf = state.books.some((b) => b.key === candidateKey);
           if (!alreadyInShelf) {
             openProModal(
-              '免费版书架最多保存 ' +
-                PRO_CONFIG.freeMaxBooks +
-                ' 本书（当前已有 ' +
-                state.books.length +
-                ' 本）。可删除旧书腾出空间，或一次性买断 Pro 解锁无限书架。',
+              t('proLimitBooks', {
+                max: PRO_CONFIG.freeMaxBooks,
+                cur: state.books.length,
+              }),
             );
             return;
           }
         }
-        showToast('正在解析 ' + f.name + ' …', 8000);
+        showToast(t('toastParsing', { name: f.name }), 8000);
         const res = await importSingleBlob(f, f.name);
         await loadLibraryMeta();
-        showToast('已导入《' + res.title + '》');
+        showToast(t('toastImported', { title: res.title }));
         await openBookByKey(res.key);
       } catch (err) {
-        showToast((f.name || '文件') + '：' + (err && err.message ? err.message : '解析失败'), 5500);
+        showToast(
+          (f.name || 'EPUB') + ': ' + (err && err.message ? err.message : t('toastParseFailed')),
+          5500,
+        );
       }
       return;
     }
 
-    // Folder or multi-file batch -> Pro feature when billing is enabled
     if (!hasProAccess()) {
-      openProModal('一键导入整个文件夹与批量导入为 Pro 买断功能（早鸟 ' + PRO_CONFIG.priceLabel + ' 永久解锁）。');
+      openProModal(t('proLimitFolder', { price: PRO_CONFIG.priceLabel }));
       return;
     }
 
-    // Folder or multi-file batch -> open picker modal for one-click import or selective picking
-    openBatchModal(epubs, sourceLabel);
+    openBatchModal(epubs, sourceLabel || t('sourceSelectedFiles'));
+  }
+
+  function updateBatchModalHeader() {
+    const totalSize = state.batchItems.reduce((acc, it) => acc + it.size, 0);
+    const existingCount = state.batchItems.filter((it) => it.exists).length;
+    els.batchModalTitle.textContent = t('batchTitle', { source: state.batchSourceLabel });
+    els.batchModalSub.textContent = existingCount
+      ? t('batchSubWithDup', {
+          total: state.batchItems.length,
+          size: formatBytes(totalSize),
+          dup: existingCount,
+        })
+      : t('batchSub', { total: state.batchItems.length, size: formatBytes(totalSize) });
   }
 
   function openBatchModal(epubs, sourceLabel) {
-    // Fast duplicate hint by fileName + size (exact fingerprint dedup also runs during import)
     const existingSigs = new Set(
       state.books.map((b) => (b.fileName || '').toLowerCase() + '::' + (b.size || 0)),
     );
 
-    // Sort naturally by path/name
     const sorted = epubs.slice().sort((a, b) => {
       const pa = (a.webkitRelativePath || a._relPath || a.name).toLowerCase();
       const pb = (b.webkitRelativePath || b._relPath || b.name).toLowerCase();
-      return pa.localeCompare(pb, 'zh-CN');
+      return pa.localeCompare(pb, state.lang === 'zh' ? 'zh-CN' : 'en');
     });
 
+    state.batchSourceLabel = sourceLabel;
     state.batchItems = sorted.map((file, idx) => {
       const relPath = file.webkitRelativePath || file._relPath || file.name;
       const exists = existingSigs.has(file.name.toLowerCase() + '::' + (file.size || 0));
@@ -1393,22 +1832,11 @@
       };
     });
 
-    // If every single file already exists, still keep them unchecked with clear hint
-    const totalSize = state.batchItems.reduce((acc, it) => acc + it.size, 0);
-    const existingCount = state.batchItems.filter((it) => it.exists).length;
-
     state.batchFilter = '';
     state.batchRunning = false;
     state.batchAborted = false;
     els.batchFilter.value = '';
-    els.batchModalTitle.textContent = '从「' + sourceLabel + '」批量导入 EPUB';
-    els.batchModalSub.textContent =
-      '共扫描到 ' +
-      state.batchItems.length +
-      ' 本（' +
-      formatBytes(totalSize) +
-      '）' +
-      (existingCount ? ' · 其中 ' + existingCount + ' 本已在书架' : '');
+    updateBatchModalHeader();
 
     els.batchPickerView.hidden = false;
     els.batchProgressView.hidden = true;
@@ -1433,10 +1861,14 @@
         selectedSize += it.size;
       }
     }
-    els.batchSelectedSummary.textContent =
-      '已选 ' + selectedCount + ' / ' + state.batchItems.length + ' 本（' + formatBytes(selectedSize) + '）';
+    els.batchSelectedSummary.textContent = t('batchSummary', {
+      sel: selectedCount,
+      total: state.batchItems.length,
+      size: formatBytes(selectedSize),
+    });
     els.btnBatchStart.disabled = selectedCount === 0;
-    els.btnBatchStart.textContent = selectedCount > 0 ? '一键导入 ' + selectedCount + ' 本' : '请选择书籍';
+    els.btnBatchStart.textContent =
+      selectedCount > 0 ? t('batchStartBtn', { n: selectedCount }) : t('batchStartEmpty');
   }
 
   function renderBatchList() {
@@ -1483,7 +1915,7 @@
       if (item.exists) {
         const tag = document.createElement('span');
         tag.className = 'batch-row-tag';
-        tag.textContent = '已在书架';
+        tag.textContent = t('batchTagExists');
         row.appendChild(tag);
       }
 
@@ -1499,7 +1931,7 @@
     if (shown === 0) {
       const empty = document.createElement('div');
       empty.className = 'bm-empty';
-      empty.textContent = '没有匹配的 .epub 文件';
+      empty.textContent = t('batchNoMatch');
       els.batchList.appendChild(empty);
     } else {
       els.batchList.appendChild(frag);
@@ -1517,7 +1949,7 @@
     els.batchProgressView.hidden = false;
     els.btnBatchClose.hidden = true;
     els.btnBatchAbort.disabled = false;
-    els.btnBatchAbort.textContent = '停止剩余';
+    els.btnBatchAbort.textContent = t('batchAbortBtn');
 
     const total = queue.length;
     let added = 0;
@@ -1528,12 +1960,16 @@
       if (state.batchAborted) break;
       const item = queue[i];
       const pct = Math.round((i / total) * 100);
-      els.batchProgressTitle.textContent =
-        '正在导入 ' + (i + 1) + ' / ' + total + ' · ' + item.name.replace(/\.epub$/i, '');
+      els.batchProgressTitle.textContent = t('batchProgressTitle', {
+        cur: i + 1,
+        total,
+        name: item.name.replace(/\.epub$/i, ''),
+      });
       els.batchProgressFill.style.width = pct + '%';
       els.batchProgressPct.textContent = pct + '%';
       els.batchProgressDetail.textContent =
-        '新增 ' + added + ' 本 · 更新/去重 ' + updated + ' 本' + (failed ? ' · 失败 ' + failed + ' 本' : '');
+        t('batchProgressDetail', { added, updated }) +
+        (failed ? t('batchProgressFailed', { failed }) : '');
 
       try {
         const res = await importSingleBlob(item.file, item.name);
@@ -1543,10 +1979,8 @@
         failed += 1;
       }
 
-      // Drop file reference immediately so GC can reclaim per-file objects
       item.file = null;
 
-      // Refresh shelf every 8 books so user sees progress underneath without layout thrashing
       if ((i + 1) % 8 === 0) {
         await loadLibraryMeta();
       }
@@ -1562,14 +1996,15 @@
     await loadLibraryMeta();
 
     const parts = [];
-    if (added) parts.push('新增 ' + added + ' 本');
-    if (updated) parts.push('更新 ' + updated + ' 本');
-    if (failed) parts.push('失败 ' + failed + ' 本');
-    if (state.batchAborted) parts.push('（已停止剩余）');
-    showToast('批量导入完成：' + (parts.join('，') || '无新增'), 5000);
+    if (added) parts.push(t('batchDoneAdded', { n: added }));
+    if (updated) parts.push(t('batchDoneUpdated', { n: updated }));
+    if (failed) parts.push(t('batchDoneFailed', { n: failed }));
+    const summary =
+      (parts.join(t('batchDoneJoiner')) || t('batchDoneNone')) +
+      (state.batchAborted ? t('batchDoneAborted') : '');
+    showToast(t('batchDonePrefix') + summary, 5000);
   }
 
-  // Recursive drag-and-drop directory scanner (supports dropping entire folders onto the page!)
   async function collectDroppedFiles(dataTransfer) {
     const items = Array.from(dataTransfer.items || []);
     const entries = items
@@ -1580,7 +2015,7 @@
       return {
         files: Array.from(dataTransfer.files || []),
         hasDirectory: false,
-        folderName: '拖入文件',
+        folderName: t('sourceDroppedFiles'),
       };
     }
 
@@ -1620,27 +2055,29 @@
     return {
       files: collected,
       hasDirectory,
-      folderName: firstDirName || '拖入文件夹',
+      folderName: firstDirName || t('sourceDroppedFolder'),
     };
   }
 
-  // ==================== 7. JUMP MODAL (ON-DEMAND TOC LOAD FROM SHELF) ====================
+  // ==================== 7. JUMP MODAL ====================
   async function openJumpModal(bookKey, defaultTab = 'chapters') {
     const meta = state.books.find((b) => b.key === bookKey);
     if (!meta) return;
     state.jumpBookKey = bookKey;
     state.jumpTab = defaultTab;
     els.jumpModalTitle.textContent = meta.title;
-    els.jumpModalSub.textContent = getBookSpotLabel(meta) + ' · 进度 ' + getBookPercent(meta) + '%';
+    els.jumpModalSub.textContent = t('jumpProgressSub', {
+      spot: getBookSpotLabel(meta),
+      pct: getBookPercent(meta),
+    });
     els.jumpBmCount.textContent = String((meta.bookmarks || []).length);
-    els.btnJumpResume.textContent = meta.progress ? '从上次进度继续' : '从头开始阅读';
+    els.btnJumpResume.textContent = meta.progress ? t('jumpResume') : t('jumpFromStart');
 
-    els.jumpChaptersList.innerHTML = '<div class="bm-empty">正在读取目录…</div>';
+    els.jumpChaptersList.innerHTML = '<div class="bm-empty">' + t('jumpLoadingToc') + '</div>';
     renderJumpBookmarks(meta);
     switchJumpTab(defaultTab);
     els.jumpModal.hidden = false;
 
-    // Load TOC on demand from lightweight TOC_STORE (fallback to legacy meta or EPUB header)
     let tocRec = await idbGet(TOC_STORE, bookKey).catch(() => null);
     if (!tocRec) {
       const fullMeta = await idbGet(META_STORE, bookKey).catch(() => null);
@@ -1648,10 +2085,13 @@
         tocRec = { key: bookKey, chapters: fullMeta.chapters || [], toc: fullMeta.toc || [] };
       } else {
         const fileRec = await idbGet(FILES_STORE, bookKey).catch(() => null);
-        const blob = fileRec && (fileRec.blob || (fileRec.bytes ? new Blob([fileRec.bytes]) : null));
+        const blob =
+          fileRec && (fileRec.blob || (fileRec.bytes ? new Blob([fileRec.bytes]) : null));
         if (blob) {
           try {
-            const parsed = await parseEpubStructure(blob, meta.fileName || meta.title, { extractCover: false });
+            const parsed = await parseEpubStructure(blob, meta.fileName || meta.title, {
+              extractCover: false,
+            });
             tocRec = { key: bookKey, chapters: parsed.chapters, toc: parsed.toc };
           } catch {}
         }
@@ -1716,8 +2156,7 @@
     if (!bms.length) {
       const empty = document.createElement('div');
       empty.className = 'bm-empty';
-      empty.textContent =
-        '这本书还没有标记「重要位置」。阅读时点右上角「★ 标记位置」即可收藏任意段落或划选句。';
+      empty.textContent = t('bmEmptyModal');
       els.jumpBookmarksList.appendChild(empty);
       return;
     }
@@ -1739,7 +2178,7 @@
             els.jumpBmCount.textContent = String(meta.bookmarks.length);
             renderJumpBookmarks(meta);
             renderShelf();
-            showToast('已移除该重要位置');
+            showToast(t('toastBmRemoved'));
           },
         }),
       );
@@ -1758,12 +2197,12 @@
     note.className = 'bm-item-note';
     note.textContent = bm.note
       ? '★ ' + bm.note
-      : '★ ' + (bm.chapterTitle || '第 ' + (bm.chapterIndex + 1) + ' 章');
+      : '★ ' + (bm.chapterTitle || t('fallbackChapter', { n: bm.chapterIndex + 1 }));
 
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'danger-btn';
-    del.textContent = '删除';
+    del.textContent = t('cardDelete');
     del.addEventListener('click', (e) => {
       e.stopPropagation();
       onDelete();
@@ -1774,12 +2213,12 @@
 
     const quote = document.createElement('p');
     quote.className = 'bm-item-quote';
-    quote.textContent = bm.quote || bm.chapterTitle || '已标记位置';
+    quote.textContent = bm.quote || bm.chapterTitle || t('fallbackMarkedSpot');
 
     const metaRow = document.createElement('div');
     metaRow.className = 'bm-item-meta';
     const chSpan = document.createElement('span');
-    chSpan.textContent = bm.chapterTitle || '第 ' + (bm.chapterIndex + 1) + ' 章';
+    chSpan.textContent = bm.chapterTitle || t('fallbackChapter', { n: bm.chapterIndex + 1 });
     const timeSpan = document.createElement('span');
     timeSpan.textContent = formatRelativeTime(bm.createdAt);
     metaRow.appendChild(chSpan);
@@ -1791,7 +2230,7 @@
     return item;
   }
 
-  // ==================== 8. READER LIFECYCLE (LAZY CHAPTER DECODE) ====================
+  // ==================== 8. READER LIFECYCLE ====================
   function switchView(view) {
     state.view = view;
     document.body.dataset.view = view;
@@ -1818,16 +2257,17 @@
         idbGet(FILES_STORE, bookKey),
       ]);
       const blob =
-        fileRec && (fileRec.blob || (fileRec.bytes ? new Blob([fileRec.bytes], { type: 'application/epub+zip' }) : null));
+        fileRec &&
+        (fileRec.blob ||
+          (fileRec.bytes ? new Blob([fileRec.bytes], { type: 'application/epub+zip' }) : null));
       if (!rawMeta || !blob) {
-        showToast('未找到该书本地文件，请重新导入');
+        showToast(t('toastNotFound'));
         return;
       }
 
       const meta = stripLegacyHeavyMeta(rawMeta);
-      showToast('正在打开《' + meta.title + '》…', 4000);
+      showToast(t('toastOpening', { title: meta.title }), 4000);
 
-      // Parse ONLY ZIP directory + OPF + TOC (milliseconds, minimal memory)
       const parsed = await parseEpubStructure(blob, meta.fileName || meta.title, {
         extractCover: false,
       });
@@ -1856,7 +2296,7 @@
       }
       els.zoomLabel.textContent = state.fontScale + '%';
       els.bookTitle.textContent = parsed.title;
-      document.title = parsed.title + ' · InkLeaf';
+      document.title = t('docTitleReader', { title: parsed.title });
 
       switchView('reader');
       setTocOpen(false);
@@ -1885,7 +2325,7 @@
       await renderChapter(startChapter, restore);
       els.toast.hidden = true;
     } catch (err) {
-      showToast('打开失败：' + (err && err.message ? err.message : '未知错误'), 5000);
+      showToast(t('toastOpenFailed', { err: err && err.message ? err.message : '' }), 5000);
     }
   }
 
@@ -1931,8 +2371,7 @@
     if (!bms.length) {
       const empty = document.createElement('div');
       empty.className = 'bm-empty';
-      empty.textContent =
-        '暂无重要位置。\n点击上方按钮或顶栏「★ 标记位置」，可记录当前阅读行或选中的句子。';
+      empty.textContent = t('bmEmptyDrawer');
       els.bookmarkList.appendChild(empty);
       return;
     }
@@ -1950,7 +2389,7 @@
             state.activeMeta.bookmarks = state.activeMeta.bookmarks.filter((x) => x.id !== bm.id);
             await idbPutMeta(state.activeMeta);
             renderReaderBookmarks();
-            showToast('已删除该重要位置');
+            showToast(t('toastBmRemoved'));
           },
         }),
       );
@@ -1970,7 +2409,6 @@
       return;
     }
 
-    // Release previous chapter image blobs immediately on turn
     revokeChapterUrls();
     state.chapterObjectUrls = objectUrls;
     state.chapterIndex = clampedIdx;
@@ -1978,7 +2416,7 @@
     els.content.innerHTML = html;
     els.viewport.scrollTop = 0;
 
-    els.chapterCounter.textContent = (clampedIdx + 1) + ' / ' + chapters.length;
+    els.chapterCounter.textContent = clampedIdx + 1 + ' / ' + chapters.length;
     els.chapterFooterMeta.textContent = heading || chapters[clampedIdx].title;
     els.btnPrev.disabled = clampedIdx <= 0;
     els.btnFooterPrev.disabled = clampedIdx <= 0;
@@ -2032,7 +2470,6 @@
     updateProgressBar();
   }
 
-  // Intercept internal EPUB links inside chapter prose
   els.content.addEventListener('click', (e) => {
     const link = e.target.closest('a[href]');
     if (!link || !state.activeBook) return;
@@ -2108,11 +2545,10 @@
       state.activeMeta.bookmarks.length >= PRO_CONFIG.freeMaxBookmarks
     ) {
       openProModal(
-        '免费版每本书最多标记 ' +
-          PRO_CONFIG.freeMaxBookmarks +
-          ' 处重要位置。升级 Pro（' +
-          PRO_CONFIG.priceLabel +
-          ' 一次性买断）即可无限标记。',
+        t('proLimitBookmarks', {
+          max: PRO_CONFIG.freeMaxBookmarks,
+          price: PRO_CONFIG.priceLabel,
+        }),
       );
       return;
     }
@@ -2150,7 +2586,7 @@
     await idbPutMeta(state.activeMeta);
     closeBookmarkModal();
     renderReaderBookmarks();
-    showToast('已标记为重要位置（书架可直接从此开始）');
+    showToast(t('toastBmSaved'));
   });
 
   // ==================== 10. RESPONSIVE REFLOW + ANCHOR LOCK + PROGRESS ====================
@@ -2332,7 +2768,6 @@
     { passive: true },
   );
 
-  // Auto-load next batch of shelf cards when scrolling near bottom of shelf
   els.shelfMain.addEventListener(
     'scroll',
     () => {
@@ -2363,7 +2798,7 @@
   // ==================== 11. UI EVENT WIRING ====================
   function triggerFolderPicker() {
     if (!hasProAccess()) {
-      openProModal('一键导入整个文件夹为 Pro 买断功能（早鸟 ' + PRO_CONFIG.priceLabel + ' 永久解锁）。');
+      openProModal(t('proLimitFolder', { price: PRO_CONFIG.priceLabel }));
       return;
     }
     els.folderInput.click();
@@ -2382,36 +2817,34 @@
     const key = els.proKeyInput.value.trim();
     if (!key) return;
     els.btnProActivate.disabled = true;
-    els.btnProActivate.textContent = '验证中…';
+    els.btnProActivate.textContent = t('proVerifyingBtn');
     els.proStatusMsg.hidden = true;
     els.proStatusMsg.classList.remove('ok');
 
     const result = await verifyLicenseKey(key);
     els.btnProActivate.disabled = false;
-    els.btnProActivate.textContent = '激活';
+    els.btnProActivate.textContent = t('proActivateBtn');
 
     if (result && result.valid) {
       state.proUnlocked = true;
       state.proEmail = (result.record && result.record.email) || '';
       state.proLicenseKey = key;
       updateProUi();
-      els.proStatusMsg.textContent = '激活成功！已永久解锁 InkLeaf Reader Pro。';
+      els.proStatusMsg.textContent = t('proActivatedMsg');
       els.proStatusMsg.classList.add('ok');
       els.proStatusMsg.hidden = false;
       setTimeout(() => {
         closeProModal();
-        showToast('已解锁 InkLeaf Reader Pro，畅享无限书架与文件夹导入');
+        showToast(t('proActivatedToast'));
       }, 650);
     } else {
-      els.proStatusMsg.textContent = (result && result.message) || '激活失败，请核对 License Key';
+      els.proStatusMsg.textContent = (result && result.message) || t('proInvalidOrRefunded');
       els.proStatusMsg.hidden = false;
     }
   });
 
   els.btnProDeactivate.addEventListener('click', async () => {
-    if (!window.confirm('确定解除当前浏览器的 Pro 激活状态吗？（随时可用原 License Key 重新激活）')) {
-      return;
-    }
+    if (!window.confirm(t('proConfirmDeactivate'))) return;
     if (state.extConnected) {
       await requestFromExtension('LICENSE_CLEAR');
     }
@@ -2421,18 +2854,21 @@
     state.proLicenseKey = '';
     updateProUi();
     closeProModal();
-    showToast('已解除本机 Pro 激活');
+    showToast(t('proDeactivatedToast'));
   });
 
   els.fileInput.addEventListener('change', (e) => {
-    handleIncomingFiles(e.target.files, { forcePicker: false, sourceLabel: '所选文件' });
+    handleIncomingFiles(e.target.files, {
+      forcePicker: false,
+      sourceLabel: t('sourceSelectedFiles'),
+    });
     e.target.value = '';
   });
 
   els.folderInput.addEventListener('change', (e) => {
     const files = Array.from(e.target.files || []);
     const firstRel = files[0] && files[0].webkitRelativePath;
-    const folderName = firstRel ? firstRel.split('/')[0] : '所选文件夹';
+    const folderName = firstRel ? firstRel.split('/')[0] : t('sourceSelectedFolder');
     handleIncomingFiles(files, { forcePicker: true, sourceLabel: folderName });
     e.target.value = '';
   });
@@ -2445,7 +2881,6 @@
     renderShelf();
   });
 
-  // Batch modal controls
   els.btnBatchClose.addEventListener('click', closeBatchModal);
   els.btnBatchCancel.addEventListener('click', closeBatchModal);
   els.batchModal.addEventListener('click', (e) => {
@@ -2475,10 +2910,9 @@
   els.btnBatchAbort.addEventListener('click', () => {
     state.batchAborted = true;
     els.btnBatchAbort.disabled = true;
-    els.btnBatchAbort.textContent = '正在停止…';
+    els.btnBatchAbort.textContent = t('batchAborting');
   });
 
-  // Reader controls
   els.btnBackShelf.addEventListener('click', () => closeReaderToShelf(true));
   els.btnToc.addEventListener('click', () => setTocOpen(!state.tocOpen));
   els.btnTocClose.addEventListener('click', () => setTocOpen(false));
@@ -2542,13 +2976,13 @@
     ) {
       return;
     }
-    const t = e.target;
+    const tEl = e.target;
     if (
-      t &&
-      (t.isContentEditable ||
-        t.tagName === 'TEXTAREA' ||
-        t.tagName === 'SELECT' ||
-        (t.tagName === 'INPUT' && t.type !== 'file'))
+      tEl &&
+      (tEl.isContentEditable ||
+        tEl.tagName === 'TEXTAREA' ||
+        tEl.tagName === 'SELECT' ||
+        (tEl.tagName === 'INPUT' && tEl.type !== 'file'))
     ) {
       return;
     }
@@ -2562,7 +2996,7 @@
     }
   });
 
-  // Global Drag & Drop (supports single EPUB, multi-EPUB, and whole nested folders!)
+  // Global Drag & Drop
   let dragDepth = 0;
   window.addEventListener('dragenter', (e) => {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
@@ -2626,7 +3060,7 @@
         fileName: msg.fileName || 'Book.epub',
         chunks: new Array(msg.totalChunks || 0),
       });
-      showToast('正在从插件导入 ' + (msg.fileName || 'EPUB') + ' …', 12000);
+      showToast(t('toastExtImporting', { name: msg.fileName || 'EPUB' }), 12000);
     } else if (msg.type === 'EXT_IMPORT_CHUNK') {
       const tx = state.transfers.get(msg.transferId);
       if (!tx) return;
@@ -2638,26 +3072,28 @@
       if (location.hash === '#ext-importing') {
         history.replaceState(null, '', location.pathname + location.search);
       }
-      // Build Blob directly from chunks without allocating an extra merged Uint8Array copy!
       const blob = new Blob(tx.chunks.filter(Boolean), { type: 'application/epub+zip' });
       tx.chunks = null;
       try {
         const res = await importSingleBlob(blob, tx.fileName);
         await loadLibraryMeta();
-        showToast('已导入《' + res.title + '》');
+        showToast(t('toastImported', { title: res.title }));
         await openBookByKey(res.key);
       } catch (err) {
-        showToast((tx.fileName || '文件') + '：' + (err && err.message ? err.message : '解析失败'), 5500);
+        showToast(
+          (tx.fileName || 'EPUB') + ': ' + (err && err.message ? err.message : t('toastParseFailed')),
+          5500,
+        );
       }
     } else if (msg.type === 'EXT_IMPORT_ERROR') {
       if (location.hash === '#ext-importing') {
         history.replaceState(null, '', location.pathname + location.search);
       }
-      showToast(msg.message || '插件读取本地文件失败，请直接把 .epub 拖入本页', 7500);
+      showToast(msg.message || t('toastExtFailed'), 7500);
     }
   });
 
-  // ==================== 13. BOOT & OFFLINE PWA SERVICE WORKER ====================
+  // ==================== 13. BOOT & SERVICE WORKER ====================
   if (
     'serviceWorker' in navigator &&
     (location.protocol === 'https:' ||
@@ -2667,11 +3103,12 @@
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
+  applyLanguage();
   loadLibraryMeta().then(() => {
     syncLicenseState();
     window.postMessage({ channel: EXT_CHANNEL, from: 'page', type: 'PAGE_READY' }, '*');
     if (location.hash === '#ext-importing') {
-      showToast('正在从插件接收 EPUB 文件…', 8000);
+      showToast(t('toastExtReceiving'), 8000);
     }
   });
 })();

@@ -6,6 +6,14 @@ const LICENSE_STORAGE_KEY = "inkleaf_pro_license_v1";
 const REVERIFY_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const CHUNK_BYTES = 1536 * 1024; // 1.5 MiB raw per chunk
 
+function msgText(key, fallback) {
+  try {
+    return chrome.i18n.getMessage(key) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 // tabId -> { sourceUrl, fileName, promise, delivered }
 const pendingTransfers = new Map();
 
@@ -51,7 +59,7 @@ chrome.action.onClicked.addListener(() => {
 async function verifyGumroadLicense(productId, licenseKey, incrementUses) {
   const cleanKey = String(licenseKey || '').trim();
   if (!productId || !cleanKey) {
-    return { valid: false, message: '请输入有效的 Gumroad 激活码' };
+    return { valid: false, message: msgText('errInvalidKey', 'Please enter a valid Gumroad license key.') };
   }
   try {
     const res = await fetch(GUMROAD_VERIFY_URL, {
@@ -78,11 +86,18 @@ async function verifyGumroadLicense(productId, licenseKey, incrementUses) {
     }
     if (purchase.refunded || purchase.disputed || purchase.chargebacked) {
       await chrome.storage.local.remove(LICENSE_STORAGE_KEY);
-      return { valid: false, message: '该订单已退款或失效' };
+      return { valid: false, message: msgText('errRefunded', 'This order has been refunded or is no longer valid.') };
     }
-    return { valid: false, message: data.message || '激活码无效，请核对 Gumroad 邮件中的 License Key' };
+    return {
+      valid: false,
+      message: data.message || msgText('errInvalidCode', 'Invalid license key. Please check your Gumroad email.'),
+    };
   } catch {
-    return { valid: false, networkError: true, message: '无法连接 Gumroad 验证服务，请检查网络后重试' };
+    return {
+      valid: false,
+      networkError: true,
+      message: msgText('errNetwork', "Couldn't reach Gumroad verification. Check your connection and try again."),
+    };
   }
 }
 
@@ -93,7 +108,6 @@ async function getStoredLicense(productId) {
   if (productId && rec.productId && rec.productId !== productId) {
     return { unlocked: false };
   }
-  // Silent background re-verification every 7 days (offline grace preserved on network failure)
   if (productId && Date.now() - (rec.verifiedAt || 0) > REVERIFY_INTERVAL_MS) {
     verifyGumroadLicense(productId, rec.licenseKey, false).catch(() => {});
   }
@@ -158,7 +172,7 @@ async function deliverPendingToTab(tabId) {
     try {
       port.postMessage({
         type: 'EXT_IMPORT_ERROR',
-        message: '传输本地 EPUB 失败，请直接把文件拖进当前书架页面。',
+        message: msgText('errTransferFailed', 'Failed to transfer the local EPUB. Drag and drop the file directly onto this shelf.'),
       });
       port.disconnect();
     } catch {}
@@ -184,7 +198,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'INKLEAF_VERIFY_LICENSE') {
     verifyGumroadLicense(msg.productId, msg.licenseKey, true)
       .then((result) => sendResponse(result))
-      .catch(() => sendResponse({ valid: false, message: '激活验证失败，请重试' }));
+      .catch(() =>
+        sendResponse({ valid: false, message: msgText('errVerifyFailed', 'Verification failed. Please try again.') }),
+      );
     return true;
   }
   if (msg.type === 'INKLEAF_CLEAR_LICENSE') {
@@ -226,8 +242,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     .catch(() => ({
       ok: false,
       error: targetUrl.startsWith('file://')
-        ? '浏览器拦截了直接读取 file:// 文件：请直接将 .epub 拖入当前书架页导入（或在 chrome://extensions/ 为 InkLeaf Reader 开启「允许访问文件网址」）。'
-        : '无法直接下载该链接的 EPUB 文件，请先保存到本地后拖入当前书架页。',
+        ? msgText(
+            'errFileBlocked',
+            'Browser blocked direct access to file:// URLs. Drag and drop the .epub file onto this shelf to import.',
+          )
+        : msgText(
+            'errDownloadFailed',
+            "Couldn't download the EPUB directly from this link. Save it locally, then drag it onto this shelf.",
+          ),
     }));
 
   pendingTransfers.set(tabId, {

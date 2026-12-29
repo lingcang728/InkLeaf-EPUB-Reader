@@ -4,22 +4,43 @@
 
 ---
 
-## 1. 基本信息（Store Listing）
+## 1. 基本信息（Store Listing — 支持 English + 中文简体双语本地化）
 
-- **Extension Package（上传包）**：`inkleaf-reader-cws.zip`
-- **Name（扩展名称）**：`InkLeaf Reader`
-- **Category（分类）**：`Productivity`（效率工具）或 `Lifestyle`
-- **Language（默认语言）**：`English (United States)`（可再加 `中文 (简体)` 本地化）
+- **Extension Package（上传包）**：`inkleaf-reader-cws.zip`（内置 `_locales/en` 和 `_locales/zh_CN`，上传后 Chrome 商店后台会自动开放 `English` 和 `中文 (简体)` 两套本地化页面！）
+- **English Name（默认英文名）**：`InkLeaf Reader`（短名：`InkLeaf`）
+- **中文名称（简体中文本地化）**：`墨叶阅读 · InkLeaf Reader`（短名：`墨叶阅读`）
+- **Category（分类）**：`Productivity`（效率工具）
 - **Pricing / Monetization**：
   - 商店发布本身选择 Free；
-  - **等你填好 Gumroad `productId` 开启 $4.99 买断收费时**，务必勾选 **「This item contains in-app purchases」**，并在简介中保留下面的定价说明。
+  - **等你填好 Gumroad `productId` 开启 $4.99 买断收费时**，务必勾选 **「This item contains in-app purchases」**，并在中英文简介中保留下面的定价说明。
   - 若首版暂未开启 Gumroad，先不勾选应用内购买，等开启收费时同步勾选即可。
 
 ### Summary（简短描述，上限 132 字符）
-- **English (128 chars)**：
-  `Local-first dark EPUB bookshelf & reader for Chrome. Native DOM rendering works with Ask Gemini text selection & screenshots.`
-- **中文**：
+- **English (127 chars)**：
+  `Local dark EPUB reader. Native DOM works with Chrome's Ask Gemini sidebar for text & screenshot Q&A, plus full-folder import.`
+- **中文 (简体)**：
   `纯本地深色 EPUB 书架与阅读器，原生 DOM 渲染完美兼容 Chrome 右侧 Ask Gemini 划词与截图问答，支持整文件夹导入。`
+
+### 中文详细描述（填入 Chrome 商店 `中文 (简体)` 本地化页签）
+```text
+墨叶阅读（InkLeaf Reader）是一款专为配合 Chrome 右侧 Ask Gemini 侧栏打造的纯本地深色 EPUB 书架与阅读器。
+
+为什么选择墨叶阅读？
+传统 Chrome EPUB 插件运行在 chrome-extension:// 或 file:// 协议下，打开 Chrome 右侧 Ask Gemini 时会报错「This tab can't be read」。墨叶阅读通过轻量离线 HTTPS 壳页彻底解决该限制，无需启动任何本地服务，且 100% 的 EPUB 书籍、封面、阅读进度与重要位置均保存在你的浏览器本地 IndexedDB，绝不上传。
+
+核心特性：
+• 完美兼容 Chrome Ask Gemini：原生主文档 DOM 渲染（无 iframe 沙箱），右侧 Gemini 可直接读正文、划词提问与截屏框选。
+• 侧栏挤压自适应 + 锚点锁行：打开或拖动右侧 Gemini 侧栏时，ResizeObserver 实时调整字号与留白并锁定当前阅读行不跳位。
+• 温润深色护眼阅读：默认墨炭暖纸深色模式（支持跟随系统 / 浅色），自动净化 EPUB 冲突的白底黑字内联样式。
+• 本地书架与精准续读：自动提取封面、展示书架总数、阅读百分比与上次阅读章节，一键继续阅读。
+• 重要位置（书签）与章节直达：阅读时一键收藏当前行或划选句，支持在书架直接选任意章节或重要位置开读。
+• 一键导入整个文件夹 & 超低内存引擎：支持递归扫描上百本 EPUB 文件夹，按需 Blob 切片读取与按章解压，导入百本也能保持极低内存占用。
+• 中英双语 + 离线可用：自动适配浏览器语言并支持顶栏一键切换中/英；PWA 离线缓存，首次加载后断网照常读。
+
+定价说明（透明公开）：
+• 免费版：可完整体验任意单本 EPUB 深色阅读与 Chrome Ask Gemini 划词/截屏协同，本地书架支持保存 2 本书、每本最多标记 3 处重要位置。
+• Pro 一次性买断（早鸟 $4.99，无订阅）：通过 Gumroad License Key 永久解锁无限本地书架、一键导入整个文件夹（百本流式入库）与无限重要位置。
+```
 
 ### Detailed Description（详细描述）
 ```text

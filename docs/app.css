@@ -73,6 +73,15 @@ html, body {
 
 .icon-btn { padding: 7px 9px; }
 .icon-btn:hover, .text-btn:hover { background: rgba(128, 128, 128, 0.15); }
+.lang-btn {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  min-width: 34px;
+}
+.lang-btn:hover { color: var(--text-main); border-color: var(--border-strong); }
 
 .primary-btn {
   background: rgba(128, 128, 128, 0.16);

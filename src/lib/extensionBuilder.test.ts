@@ -7,15 +7,20 @@ import {
   generateChromeExtensionFiles,
 } from './extensionBuilder';
 
-test('generateChromeExtensionFiles outputs a valid InkLeaf Reader v1.0.0 MV3 bundle', () => {
+test('generateChromeExtensionFiles outputs a valid bilingual InkLeaf Reader v1.0.0 MV3 bundle', () => {
   const files = generateChromeExtensionFiles();
   const manifest = JSON.parse(files['manifest.json']);
+  const enMsgs = JSON.parse(files['_locales/en/messages.json']);
+  const zhMsgs = JSON.parse(files['_locales/zh_CN/messages.json']);
 
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.name, 'InkLeaf Reader');
-  assert.equal(manifest.short_name, 'InkLeaf');
+  assert.equal(manifest.default_locale, 'en');
+  assert.equal(manifest.name, '__MSG_extName__');
+  assert.equal(manifest.short_name, '__MSG_extShortName__');
   assert.equal(manifest.version, '1.0.0');
-  assert.equal(manifest.background.service_worker, 'background.js');
+  assert.equal(enMsgs.extName.message, 'InkLeaf Reader');
+  assert.equal(zhMsgs.extName.message, '墨叶阅读 · InkLeaf Reader');
+  assert.ok(enMsgs.extDescription.message.length <= 132);
   assert.ok(manifest.host_permissions.includes('file:///*.epub'));
   assert.ok(manifest.host_permissions.includes(DEFAULT_READER_URL + '*'));
   assert.ok(manifest.host_permissions.includes('https://api.gumroad.com/*'));

@@ -5,6 +5,14 @@
   let pageReady = false;
   const queue = [];
 
+  function msgText(key, fallback) {
+    try {
+      return chrome.i18n.getMessage(key) || fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
   function forwardToPage(payload) {
     const wrapped = Object.assign({ channel: EXT_CHANNEL, from: 'ext' }, payload);
     if (pageReady) {
@@ -54,14 +62,14 @@
           forwardToPage({
             type: 'LICENSE_VERIFY_RESULT',
             requestId: msg.requestId,
-            result: res || { valid: false, message: '验证失败' },
+            result: res || { valid: false, message: msgText('errVerifyFailed', 'Verification failed.') },
           });
         })
         .catch(() => {
           forwardToPage({
             type: 'LICENSE_VERIFY_RESULT',
             requestId: msg.requestId,
-            result: { valid: false, message: '插件通信失败，请刷新页面后重试' },
+            result: { valid: false, message: msgText('errBridgeFailed', 'Extension connection failed. Refresh the page and try again.') },
           });
         });
     } else if (msg.type === 'LICENSE_CLEAR') {

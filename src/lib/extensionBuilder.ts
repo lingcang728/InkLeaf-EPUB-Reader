@@ -14,6 +14,8 @@ export interface ExtensionBundleFiles {
   'background.js': string;
   'bridge.js': string;
   'README.txt': string;
+  '_locales/en/messages.json': string;
+  '_locales/zh_CN/messages.json': string;
   'icons/icon16.png': Uint8Array;
   'icons/icon48.png': Uint8Array;
   'icons/icon128.png': Uint8Array;
@@ -30,9 +32,10 @@ function decodeBase64(b64: string): Uint8Array {
 }
 
 /**
- * Generates the production Chrome Manifest V3 extension bundle for InkLeaf Reader:
+ * Generates the production bilingual (EN + ZH) Chrome Manifest V3 extension bundle for InkLeaf Reader:
+ * - Native Chrome _locales (default_locale: "en" + "zh_CN").
  * - Opens/focuses the hosted HTTPS offline-capable bookshelf & reader (Ask Gemini compatible).
- * - Bridges local/web .epub files into the HTTPS page via chunked content-script messaging.
+ * - Bridges local/web .epub files via chunked content-script messaging.
  * - Verifies optional Gumroad one-time Pro license keys directly via api.gumroad.com.
  */
 export function generateChromeExtensionFiles(
@@ -44,11 +47,11 @@ export function generateChromeExtensionFiles(
   const manifestJson = JSON.stringify(
     {
       manifest_version: 3,
-      name: 'InkLeaf Reader',
-      short_name: 'InkLeaf',
+      default_locale: 'en',
+      name: '__MSG_extName__',
+      short_name: '__MSG_extShortName__',
       version: '1.0.0',
-      description:
-        'Local-first dark EPUB bookshelf & reader in Chrome. Native DOM rendering works seamlessly with Ask Gemini text selection and screenshots.',
+      description: '__MSG_extDescription__',
       permissions: ['tabs', 'storage'],
       host_permissions: [
         'file:///*.epub',
@@ -74,12 +77,118 @@ export function generateChromeExtensionFiles(
         '128': 'icons/icon128.png',
       },
       action: {
-        default_title: 'Open InkLeaf Reader',
+        default_title: '__MSG_actionTitle__',
         default_icon: {
           '16': 'icons/icon16.png',
           '48': 'icons/icon48.png',
           '128': 'icons/icon128.png',
         },
+      },
+    },
+    null,
+    2,
+  );
+
+  const localeEn = JSON.stringify(
+    {
+      extName: {
+        message: 'InkLeaf Reader',
+        description: 'Extension name in English',
+      },
+      extShortName: {
+        message: 'InkLeaf',
+        description: 'Short extension name',
+      },
+      extDescription: {
+        message:
+          "Local dark EPUB reader. Native DOM works with Chrome's Ask Gemini sidebar for text & screenshot Q&A, plus full-folder import.",
+        description: 'Extension description in English (<=132 chars)',
+      },
+      actionTitle: {
+        message: 'Open InkLeaf Reader',
+        description: 'Toolbar button tooltip',
+      },
+      errInvalidKey: {
+        message: 'Please enter a valid Gumroad license key.',
+      },
+      errRefunded: {
+        message: 'This order has been refunded or is no longer valid.',
+      },
+      errInvalidCode: {
+        message: 'Invalid license key. Please check the License Key in your Gumroad email.',
+      },
+      errNetwork: {
+        message: "Couldn't reach Gumroad verification. Check your connection and try again.",
+      },
+      errVerifyFailed: {
+        message: 'Verification failed. Please try again.',
+      },
+      errBridgeFailed: {
+        message: 'Extension connection failed. Refresh the page and try again.',
+      },
+      errFileBlocked: {
+        message:
+          'Browser blocked direct access to file:// URLs. Drag and drop the .epub file onto this shelf to import, or enable "Allow access to file URLs" for InkLeaf Reader in chrome://extensions/.',
+      },
+      errDownloadFailed: {
+        message:
+          "Couldn't download the EPUB directly from this link. Save it locally, then drag it onto this shelf.",
+      },
+      errTransferFailed: {
+        message:
+          'Failed to transfer the local EPUB. Drag and drop the file directly onto this shelf.',
+      },
+    },
+    null,
+    2,
+  );
+
+  const localeZh = JSON.stringify(
+    {
+      extName: {
+        message: '墨叶阅读 · InkLeaf Reader',
+        description: '中文扩展名（带英文品牌名便于检索）',
+      },
+      extShortName: {
+        message: '墨叶阅读',
+        description: '中文短名',
+      },
+      extDescription: {
+        message:
+          '纯本地深色 EPUB 书架与阅读器，原生 DOM 渲染完美兼容 Chrome 右侧 Ask Gemini 划词与截图问答，支持整文件夹导入。',
+        description: '中文简介',
+      },
+      actionTitle: {
+        message: '打开墨叶阅读 (InkLeaf Reader)',
+        description: '工具栏按钮提示',
+      },
+      errInvalidKey: {
+        message: '请输入有效的 Gumroad 激活码',
+      },
+      errRefunded: {
+        message: '该订单已退款或失效',
+      },
+      errInvalidCode: {
+        message: '激活码无效，请核对 Gumroad 邮件中的 License Key',
+      },
+      errNetwork: {
+        message: '无法连接 Gumroad 验证服务，请检查网络后重试',
+      },
+      errVerifyFailed: {
+        message: '激活验证失败，请重试',
+      },
+      errBridgeFailed: {
+        message: '插件通信失败，请刷新页面后重试',
+      },
+      errFileBlocked: {
+        message:
+          '浏览器拦截了直接读取 file:// 文件：请直接将 .epub 拖入当前书架页导入（或在 chrome://extensions/ 为墨叶阅读开启「允许访问文件网址」）。',
+      },
+      errDownloadFailed: {
+        message: '无法直接下载该链接的 EPUB 文件，请先保存到本地后拖入当前书架页。',
+      },
+      errTransferFailed: {
+        message: '传输本地 EPUB 失败，请直接把文件拖进当前书架页面。',
       },
     },
     null,
@@ -93,6 +202,14 @@ const GUMROAD_VERIFY_URL = "https://api.gumroad.com/v2/licenses/verify";
 const LICENSE_STORAGE_KEY = "inkleaf_pro_license_v1";
 const REVERIFY_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 const CHUNK_BYTES = 1536 * 1024; // 1.5 MiB raw per chunk
+
+function msgText(key, fallback) {
+  try {
+    return chrome.i18n.getMessage(key) || fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 // tabId -> { sourceUrl, fileName, promise, delivered }
 const pendingTransfers = new Map();
@@ -139,7 +256,7 @@ chrome.action.onClicked.addListener(() => {
 async function verifyGumroadLicense(productId, licenseKey, incrementUses) {
   const cleanKey = String(licenseKey || '').trim();
   if (!productId || !cleanKey) {
-    return { valid: false, message: '请输入有效的 Gumroad 激活码' };
+    return { valid: false, message: msgText('errInvalidKey', 'Please enter a valid Gumroad license key.') };
   }
   try {
     const res = await fetch(GUMROAD_VERIFY_URL, {
@@ -166,11 +283,18 @@ async function verifyGumroadLicense(productId, licenseKey, incrementUses) {
     }
     if (purchase.refunded || purchase.disputed || purchase.chargebacked) {
       await chrome.storage.local.remove(LICENSE_STORAGE_KEY);
-      return { valid: false, message: '该订单已退款或失效' };
+      return { valid: false, message: msgText('errRefunded', 'This order has been refunded or is no longer valid.') };
     }
-    return { valid: false, message: data.message || '激活码无效，请核对 Gumroad 邮件中的 License Key' };
+    return {
+      valid: false,
+      message: data.message || msgText('errInvalidCode', 'Invalid license key. Please check your Gumroad email.'),
+    };
   } catch {
-    return { valid: false, networkError: true, message: '无法连接 Gumroad 验证服务，请检查网络后重试' };
+    return {
+      valid: false,
+      networkError: true,
+      message: msgText('errNetwork', "Couldn't reach Gumroad verification. Check your connection and try again."),
+    };
   }
 }
 
@@ -181,7 +305,6 @@ async function getStoredLicense(productId) {
   if (productId && rec.productId && rec.productId !== productId) {
     return { unlocked: false };
   }
-  // Silent background re-verification every 7 days (offline grace preserved on network failure)
   if (productId && Date.now() - (rec.verifiedAt || 0) > REVERIFY_INTERVAL_MS) {
     verifyGumroadLicense(productId, rec.licenseKey, false).catch(() => {});
   }
@@ -246,7 +369,7 @@ async function deliverPendingToTab(tabId) {
     try {
       port.postMessage({
         type: 'EXT_IMPORT_ERROR',
-        message: '传输本地 EPUB 失败，请直接把文件拖进当前书架页面。',
+        message: msgText('errTransferFailed', 'Failed to transfer the local EPUB. Drag and drop the file directly onto this shelf.'),
       });
       port.disconnect();
     } catch {}
@@ -272,7 +395,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'INKLEAF_VERIFY_LICENSE') {
     verifyGumroadLicense(msg.productId, msg.licenseKey, true)
       .then((result) => sendResponse(result))
-      .catch(() => sendResponse({ valid: false, message: '激活验证失败，请重试' }));
+      .catch(() =>
+        sendResponse({ valid: false, message: msgText('errVerifyFailed', 'Verification failed. Please try again.') }),
+      );
     return true;
   }
   if (msg.type === 'INKLEAF_CLEAR_LICENSE') {
@@ -314,8 +439,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     .catch(() => ({
       ok: false,
       error: targetUrl.startsWith('file://')
-        ? '浏览器拦截了直接读取 file:// 文件：请直接将 .epub 拖入当前书架页导入（或在 chrome://extensions/ 为 InkLeaf Reader 开启「允许访问文件网址」）。'
-        : '无法直接下载该链接的 EPUB 文件，请先保存到本地后拖入当前书架页。',
+        ? msgText(
+            'errFileBlocked',
+            'Browser blocked direct access to file:// URLs. Drag and drop the .epub file onto this shelf to import.',
+          )
+        : msgText(
+            'errDownloadFailed',
+            "Couldn't download the EPUB directly from this link. Save it locally, then drag it onto this shelf.",
+          ),
     }));
 
   pendingTransfers.set(tabId, {
@@ -337,6 +468,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   const EXT_CHANNEL = 'inkleaf-ext';
   let pageReady = false;
   const queue = [];
+
+  function msgText(key, fallback) {
+    try {
+      return chrome.i18n.getMessage(key) || fallback;
+    } catch {
+      return fallback;
+    }
+  }
 
   function forwardToPage(payload) {
     const wrapped = Object.assign({ channel: EXT_CHANNEL, from: 'ext' }, payload);
@@ -387,14 +526,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
           forwardToPage({
             type: 'LICENSE_VERIFY_RESULT',
             requestId: msg.requestId,
-            result: res || { valid: false, message: '验证失败' },
+            result: res || { valid: false, message: msgText('errVerifyFailed', 'Verification failed.') },
           });
         })
         .catch(() => {
           forwardToPage({
             type: 'LICENSE_VERIFY_RESULT',
             requestId: msg.requestId,
-            result: { valid: false, message: '插件通信失败，请刷新页面后重试' },
+            result: { valid: false, message: msgText('errBridgeFailed', 'Extension connection failed. Refresh the page and try again.') },
           });
         });
     } else if (msg.type === 'LICENSE_CLEAR') {
@@ -439,6 +578,8 @@ Install unpacked (for local testing):
     'background.js': backgroundJs,
     'bridge.js': bridgeJs,
     'README.txt': readmeTxt,
+    '_locales/en/messages.json': localeEn + '\n',
+    '_locales/zh_CN/messages.json': localeZh + '\n',
     'icons/icon16.png': decodeBase64(ICON_PNG_BASE64['16']),
     'icons/icon48.png': decodeBase64(ICON_PNG_BASE64['48']),
     'icons/icon128.png': decodeBase64(ICON_PNG_BASE64['128']),

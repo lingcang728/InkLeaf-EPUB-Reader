@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>InkLeaf Reader · EPUB 书架与深色阅读器</title>
+    <title>InkLeaf Reader · EPUB Bookshelf &amp; Dark Reader</title>
     <meta
       name="description"
-      content="纯本地 EPUB 书架与深色阅读器，原生 DOM 渲染，完美兼容 Chrome 右侧 Ask Gemini 划词与截图问答。"
+      content="Local-first dark EPUB bookshelf & reader with native DOM rendering for Chrome Ask Gemini text selection and screenshots."
     />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="manifest" href="./manifest.webmanifest" />
@@ -31,11 +31,11 @@
     />
 
     <!-- ==================== VIEW 1: BOOKSHELF ==================== -->
-    <section id="shelf-view" class="shelf-view" aria-label="我的书架">
+    <section id="shelf-view" class="shelf-view" aria-label="Bookshelf">
       <header class="shelf-header">
         <div class="shelf-brand">
           <img src="./icon.svg" alt="" class="brand-icon" width="24" height="24" />
-          <span class="brand-name">InkLeaf Reader</span>
+          <span id="brand-name" class="brand-name" data-i18n="brandName">墨叶阅读</span>
           <span id="shelf-count-pill" class="count-pill">0 本书</span>
           <button id="btn-pro-badge" class="pro-pill" type="button" hidden>升级 Pro</button>
         </div>
@@ -46,13 +46,24 @@
               id="shelf-search"
               type="search"
               placeholder="搜索书名或作者…"
-              aria-label="搜索书架"
+              data-i18n-placeholder="searchPlaceholder"
+              aria-label="Search bookshelf"
             />
           </div>
+          <button
+            id="btn-lang-shelf"
+            class="text-btn lang-btn"
+            type="button"
+            data-i18n-title="langToggleTitle"
+            title="Switch Language / 切换语言"
+          >
+            EN
+          </button>
           <button
             id="btn-theme-shelf"
             class="text-btn"
             type="button"
+            data-i18n-title="themeTitle"
             title="切换深色 / 跟随系统 / 浅色"
           >
             深色
@@ -61,20 +72,22 @@
             id="btn-folder-trigger"
             class="secondary-btn compact-btn"
             type="button"
+            data-i18n="btnFolderImport"
+            data-i18n-title="btnFolderTitle"
             title="扫描整个文件夹（含子目录）批量挑选导入 EPUB"
           >
             导入文件夹
           </button>
-          <label class="primary-btn" for="file-input">+ 导入文件</label>
+          <label class="primary-btn" for="file-input" data-i18n="btnFileImport">+ 导入文件</label>
         </div>
       </header>
 
       <main class="shelf-main" id="shelf-main">
-        <!-- Continue Reading Banner (shown when at least 1 book exists) -->
+        <!-- Continue Reading Banner -->
         <section id="recent-banner" class="recent-banner" hidden>
           <div id="recent-cover" class="recent-cover" aria-hidden="true"></div>
           <div class="recent-info">
-            <div class="recent-eyebrow">最近阅读</div>
+            <div class="recent-eyebrow" data-i18n="recentEyebrow">最近阅读</div>
             <h1 id="recent-title" class="recent-title"></h1>
             <p id="recent-meta" class="recent-meta"></p>
             <div class="progress-row">
@@ -87,7 +100,7 @@
               <button id="btn-recent-continue" class="accent-btn" type="button">
                 继续阅读
               </button>
-              <button id="btn-recent-jump" class="secondary-btn" type="button">
+              <button id="btn-recent-jump" class="secondary-btn" type="button" data-i18n="btnJump">
                 选章节 / 重要位置
               </button>
             </div>
@@ -98,15 +111,21 @@
         <section id="shelf-empty" class="shelf-empty">
           <div class="empty-card">
             <img src="./icon.svg" alt="" class="empty-logo" width="48" height="48" />
-            <h1>导入你的 EPUB 书库</h1>
-            <p class="empty-desc">
-              支持直接导入整个书库文件夹，或拖入任意 <code>.epub</code> 文件 / 文件夹。正文以原生网页 DOM 渲染，打开 Chrome 右侧 <strong>Gemini</strong> 即可直接划词提问或截图框选，无需启动本地服务。
+            <h1 data-i18n="emptyTitle">导入你的 EPUB 书库</h1>
+            <p class="empty-desc" data-i18n="emptyDesc">
+              支持直接导入整个书库文件夹，或拖入任意 .epub 文件 / 文件夹。正文以原生网页 DOM 渲染，打开 Chrome 右侧 Gemini 即可直接划词提问或截图框选，无需启动本地服务。
             </p>
             <div class="empty-actions">
-              <button id="btn-empty-folder" class="accent-btn large" type="button">导入整个文件夹</button>
-              <label class="secondary-btn large" for="file-input">选择 .epub 文件</label>
+              <button id="btn-empty-folder" class="accent-btn large" type="button" data-i18n="emptyFolderBtn">
+                导入整个文件夹
+              </button>
+              <label class="secondary-btn large" for="file-input" data-i18n="emptyFileBtn">
+                选择 .epub 文件
+              </label>
             </div>
-            <p class="empty-note">流式按需解析，一次导入上百本也能保持低内存占用；所有数据均保留在浏览器本地，绝不上传。</p>
+            <p class="empty-note" data-i18n="emptyNote">
+              流式按需解析，一次导入上百本也能保持低内存占用；所有数据均保留在浏览器本地，绝不上传。
+            </p>
           </div>
         </section>
 
@@ -114,25 +133,29 @@
         <section id="shelf-grid-section" class="shelf-grid-section" hidden>
           <div class="section-head">
             <h2 id="shelf-section-title">全部书籍</h2>
-            <span class="section-hint">支持直接拖入 .epub 文件或整个文件夹</span>
+            <span class="section-hint" data-i18n="sectionHint">支持直接拖入 .epub 文件或整个文件夹</span>
           </div>
           <div id="book-grid" class="book-grid" role="list"></div>
           <div id="shelf-load-more-wrap" class="load-more-wrap" hidden>
             <button id="btn-load-more" class="secondary-btn" type="button">加载更多书籍</button>
           </div>
-          <div id="shelf-no-match" class="shelf-no-match" hidden>没有找到匹配的书籍</div>
+          <div id="shelf-no-match" class="shelf-no-match" data-i18n="shelfNoMatch" hidden>
+            没有找到匹配的书籍
+          </div>
         </section>
       </main>
     </section>
 
     <!-- ==================== VIEW 2: EPUB READER ==================== -->
-    <section id="reader-view" class="reader-view" hidden aria-label="EPUB 阅读器">
+    <section id="reader-view" class="reader-view" hidden aria-label="EPUB Reader">
       <header class="toolbar" id="toolbar">
         <div class="tb-left">
           <button
             id="btn-back-shelf"
             class="text-btn back-btn"
             type="button"
+            data-i18n="btnBackShelf"
+            data-i18n-title="btnBackShelfTitle"
             title="保存进度并返回书架"
           >
             ← 书架
@@ -141,28 +164,29 @@
             id="btn-toc"
             class="icon-btn"
             type="button"
+            data-i18n-title="btnTocTitle"
             title="目录与重要位置"
-            aria-label="切换目录与重要位置"
+            aria-label="Toggle table of contents"
           >
             ☰
           </button>
-          <span id="book-title" class="book-title">InkLeaf</span>
+          <span id="book-title" class="book-title">InkLeaf Reader</span>
         </div>
 
         <div class="tb-center">
-          <button id="btn-prev" class="icon-btn" type="button" title="上一章 (←)" aria-label="上一章">
+          <button id="btn-prev" class="icon-btn" type="button" data-i18n-title="btnPrevTitle" title="上一章 (←)" aria-label="Previous chapter">
             ‹
           </button>
           <span id="chapter-counter" class="counter">0 / 0</span>
-          <button id="btn-next" class="icon-btn" type="button" title="下一章 (→)" aria-label="下一章">
+          <button id="btn-next" class="icon-btn" type="button" data-i18n-title="btnNextTitle" title="下一章 (→)" aria-label="Next chapter">
             ›
           </button>
           <span class="sep"></span>
-          <button id="btn-zoom-out" class="icon-btn" type="button" title="缩小字号" aria-label="缩小字号">
+          <button id="btn-zoom-out" class="icon-btn" type="button" data-i18n-title="btnZoomOutTitle" title="缩小字号" aria-label="Decrease font size">
             −
           </button>
           <span id="zoom-label" class="counter">100%</span>
-          <button id="btn-zoom-in" class="icon-btn" type="button" title="放大字号" aria-label="放大字号">
+          <button id="btn-zoom-in" class="icon-btn" type="button" data-i18n-title="btnZoomInTitle" title="放大字号" aria-label="Increase font size">
             +
           </button>
         </div>
@@ -172,14 +196,26 @@
             id="btn-add-bookmark"
             class="text-btn bookmark-btn"
             type="button"
+            data-i18n="btnAddBookmark"
+            data-i18n-title="btnAddBookmarkTitle"
             title="把当前位置或划选句标为重要位置（方便下次直接跳到这里）"
           >
             ★ 标记位置
           </button>
           <button
+            id="btn-lang-reader"
+            class="text-btn lang-btn"
+            type="button"
+            data-i18n-title="langToggleTitle"
+            title="Switch Language / 切换语言"
+          >
+            EN
+          </button>
+          <button
             id="btn-theme-reader"
             class="text-btn"
             type="button"
+            data-i18n-title="themeTitle"
             title="切换深色 / 跟随系统 / 浅色"
           >
             深色
@@ -192,7 +228,7 @@
       </header>
 
       <div class="workspace" id="workspace">
-        <aside class="toc-drawer" id="toc-drawer" aria-label="目录与重要位置">
+        <aside class="toc-drawer" id="toc-drawer" aria-label="Contents and Important Spots">
           <div class="drawer-tabs" role="tablist">
             <button
               id="tab-toc"
@@ -200,6 +236,7 @@
               type="button"
               role="tab"
               aria-selected="true"
+              data-i18n="tabToc"
             >
               目录
             </button>
@@ -210,9 +247,10 @@
               role="tab"
               aria-selected="false"
             >
-              重要位置 <span id="drawer-bm-count" class="tab-badge">0</span>
+              <span data-i18n="tabBookmarks">重要位置</span>
+              <span id="drawer-bm-count" class="tab-badge">0</span>
             </button>
-            <button id="btn-toc-close" class="icon-btn" type="button" aria-label="关闭侧栏">
+            <button id="btn-toc-close" class="icon-btn" type="button" aria-label="Close sidebar">
               ✕
             </button>
           </div>
@@ -221,7 +259,7 @@
 
           <div id="bookmark-panel" class="bookmark-panel" hidden>
             <div class="bm-panel-head">
-              <button id="btn-drawer-add-bm" class="secondary-btn full" type="button">
+              <button id="btn-drawer-add-bm" class="secondary-btn full" type="button" data-i18n="btnDrawerAddBm">
                 + 标记当前位置为重要位置
               </button>
             </div>
@@ -234,9 +272,13 @@
           <article id="epub-sheet" class="epub-sheet">
             <div id="epub-content" class="epub-prose"></div>
             <footer class="chapter-footer">
-              <button id="btn-footer-prev" class="text-btn" type="button">← 上一章</button>
+              <button id="btn-footer-prev" class="text-btn" type="button" data-i18n="btnFooterPrev">
+                ← 上一章
+              </button>
               <span id="chapter-footer-meta" class="footer-meta"></span>
-              <button id="btn-footer-next" class="text-btn" type="button">下一章 →</button>
+              <button id="btn-footer-next" class="text-btn" type="button" data-i18n="btnFooterNext">
+                下一章 →
+              </button>
             </footer>
           </article>
         </main>
@@ -251,36 +293,35 @@
             <h2 id="batch-modal-title" class="modal-title">批量导入 EPUB</h2>
             <p id="batch-modal-sub" class="modal-sub"></p>
           </div>
-          <button id="btn-batch-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
+          <button id="btn-batch-close" class="icon-btn" type="button" aria-label="Close">✕</button>
         </div>
 
-        <!-- Step A: Picker controls -->
         <div id="batch-picker-view" class="batch-picker-view">
           <div class="batch-tools">
             <input
               id="batch-filter"
               type="search"
               placeholder="筛选文件名或子目录…"
-              aria-label="筛选待导入文件"
+              data-i18n-placeholder="batchFilterPlaceholder"
+              aria-label="Filter files"
             />
             <div class="batch-quick-btns">
-              <button id="btn-batch-all" class="text-btn" type="button">全选新书</button>
-              <button id="btn-batch-none" class="text-btn" type="button">全不选</button>
+              <button id="btn-batch-all" class="text-btn" type="button" data-i18n="batchSelectNew">全选新书</button>
+              <button id="btn-batch-none" class="text-btn" type="button" data-i18n="batchSelectNone">全不选</button>
             </div>
           </div>
           <div id="batch-list" class="modal-list batch-list"></div>
           <div class="batch-foot">
             <span id="batch-selected-summary" class="batch-summary"></span>
             <div class="batch-foot-btns">
-              <button id="btn-batch-cancel" class="secondary-btn" type="button">取消</button>
+              <button id="btn-batch-cancel" class="secondary-btn" type="button" data-i18n="btnCancel">取消</button>
               <button id="btn-batch-start" class="accent-btn" type="button">一键导入</button>
             </div>
           </div>
         </div>
 
-        <!-- Step B: Streaming import progress -->
         <div id="batch-progress-view" class="batch-progress-view" hidden>
-          <p id="batch-progress-title" class="batch-progress-title">正在逐本流式导入…</p>
+          <p id="batch-progress-title" class="batch-progress-title"></p>
           <div class="progress-row">
             <div class="progress-track">
               <div id="batch-progress-fill" class="progress-fill"></div>
@@ -289,8 +330,12 @@
           </div>
           <p id="batch-progress-detail" class="batch-progress-detail"></p>
           <div class="batch-foot">
-            <span class="batch-summary">逐本解析完立即释放内存，可放心导入上百本书</span>
-            <button id="btn-batch-abort" class="secondary-btn" type="button">停止剩余</button>
+            <span class="batch-summary" data-i18n="batchProgressHint">
+              逐本解析完立即释放内存，可放心导入上百本书
+            </span>
+            <button id="btn-batch-abort" class="secondary-btn" type="button" data-i18n="batchAbortBtn">
+              停止剩余
+            </button>
           </div>
         </div>
       </div>
@@ -304,16 +349,17 @@
             <h2 id="jump-modal-title" class="modal-title"></h2>
             <p id="jump-modal-sub" class="modal-sub"></p>
           </div>
-          <button id="btn-jump-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
+          <button id="btn-jump-close" class="icon-btn" type="button" aria-label="Close">✕</button>
         </div>
 
         <div class="modal-bar">
           <div class="modal-tabs" role="tablist">
-            <button id="jump-tab-chapters" class="drawer-tab active" type="button" role="tab">
+            <button id="jump-tab-chapters" class="drawer-tab active" type="button" role="tab" data-i18n="jumpTabChapters">
               目录章节
             </button>
             <button id="jump-tab-bookmarks" class="drawer-tab" type="button" role="tab">
-              重要位置 <span id="jump-bm-count" class="tab-badge">0</span>
+              <span data-i18n="tabBookmarks">重要位置</span>
+              <span id="jump-bm-count" class="tab-badge">0</span>
             </button>
           </div>
           <button id="btn-jump-resume" class="accent-btn small" type="button">
@@ -330,22 +376,25 @@
     <div id="bm-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="bm-modal-title">
       <div class="modal-box compact-modal">
         <div class="modal-head">
-          <h2 id="bm-modal-title" class="modal-title">标记为重要位置</h2>
-          <button id="btn-bm-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
+          <h2 id="bm-modal-title" class="modal-title" data-i18n="bmModalTitle">标记为重要位置</h2>
+          <button id="btn-bm-close" class="icon-btn" type="button" aria-label="Close">✕</button>
         </div>
         <form id="bm-form" class="bm-form">
-          <div class="bm-preview-label">位置摘录</div>
+          <div class="bm-preview-label" data-i18n="bmPreviewLabel">位置摘录</div>
           <blockquote id="bm-quote-preview" class="bm-quote-preview"></blockquote>
-          <label class="bm-input-label" for="bm-note-input">备注（可选，方便在书架快速识别）</label>
+          <label class="bm-input-label" for="bm-note-input" data-i18n="bmNoteLabel">
+            备注（可选，方便在书架快速识别）
+          </label>
           <input
             id="bm-note-input"
             type="text"
             maxlength="80"
+            data-i18n-placeholder="bmNotePlaceholder"
             placeholder="例如：核心论点、第二部分开头、重点概念…"
           />
           <div class="bm-form-actions">
-            <button id="btn-bm-cancel" class="secondary-btn" type="button">取消</button>
-            <button class="accent-btn" type="submit">保存位置</button>
+            <button id="btn-bm-cancel" class="secondary-btn" type="button" data-i18n="btnCancel">取消</button>
+            <button class="accent-btn" type="submit" data-i18n="btnSaveSpot">保存位置</button>
           </div>
         </form>
       </div>
@@ -356,16 +405,16 @@
       <div class="modal-box compact-modal">
         <div class="modal-head">
           <div class="modal-title-wrap">
-            <h2 id="pro-modal-title" class="modal-title">InkLeaf Reader Pro</h2>
-            <p id="pro-modal-reason" class="modal-sub">一次性买断，永久解锁完整书库能力</p>
+            <h2 id="pro-modal-title" class="modal-title" data-i18n="proModalTitle">InkLeaf Reader Pro</h2>
+            <p id="pro-modal-reason" class="modal-sub"></p>
           </div>
-          <button id="btn-pro-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
+          <button id="btn-pro-close" class="icon-btn" type="button" aria-label="Close">✕</button>
         </div>
 
         <div class="pro-body">
           <div class="pro-price-card">
             <div>
-              <div class="pro-price-eyebrow">早鸟一次性买断 · 无订阅</div>
+              <div class="pro-price-eyebrow" data-i18n="proEyebrow">早鸟一次性买断 · 无订阅</div>
               <div id="pro-price-value" class="pro-price-value">$4.99</div>
             </div>
             <a
@@ -374,36 +423,44 @@
               href="#"
               target="_blank"
               rel="noopener noreferrer"
+              data-i18n="proBuyBtn"
             >
               前往 Gumroad 买断
             </a>
           </div>
 
-          <ul class="pro-perks">
-            <li><strong>无限本地书架</strong>（免费版可存 2 本书）</li>
-            <li><strong>一键导入整个文件夹</strong>（递归扫描百本 EPUB，低内存流式入库）</li>
-            <li><strong>无限重要位置 / 书签</strong>（免费版每本书可标 3 处）</li>
-            <li>一次买断终身有效，后续新功能免费更新</li>
+          <ul class="pro-perks" id="pro-perks-list">
+            <li id="pro-perk-1"></li>
+            <li id="pro-perk-2"></li>
+            <li id="pro-perk-3"></li>
+            <li id="pro-perk-4"></li>
           </ul>
 
           <form id="pro-activate-form" class="pro-activate-form">
-            <label class="bm-input-label" for="pro-key-input">已购买？输入 Gumroad 邮件中的 License Key 激活：</label>
+            <label class="bm-input-label" for="pro-key-input" data-i18n="proKeyLabel">
+              已购买？输入 Gumroad 邮件中的 License Key 激活：
+            </label>
             <div class="pro-key-row">
               <input
                 id="pro-key-input"
                 type="text"
                 autocomplete="off"
                 spellcheck="false"
+                data-i18n-placeholder="proKeyPlaceholder"
                 placeholder="例如：XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX"
               />
-              <button id="btn-pro-activate" class="primary-btn" type="submit">激活</button>
+              <button id="btn-pro-activate" class="primary-btn" type="submit" data-i18n="proActivateBtn">
+                激活
+              </button>
             </div>
             <p id="pro-status-msg" class="pro-status-msg" hidden></p>
           </form>
 
           <div id="pro-unlocked-box" class="pro-unlocked-box" hidden>
-            <div id="pro-unlocked-info" class="pro-unlocked-info">已激活 InkLeaf Reader Pro</div>
-            <button id="btn-pro-deactivate" class="danger-btn" type="button">解除此设备激活</button>
+            <div id="pro-unlocked-info" class="pro-unlocked-info"></div>
+            <button id="btn-pro-deactivate" class="danger-btn" type="button" data-i18n="proDeactivateBtn">
+              解除此设备激活
+            </button>
           </div>
         </div>
       </div>
@@ -411,7 +468,7 @@
 
     <!-- Drag & Drop Overlay -->
     <div id="drop-overlay" class="drop-overlay" hidden>
-      <div class="drop-box">松开鼠标导入 EPUB 文件或整个文件夹</div>
+      <div class="drop-box" data-i18n="dropOverlay">松开鼠标导入 EPUB 文件或整个文件夹</div>
     </div>
 
     <!-- Toast Notification -->
