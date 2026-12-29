@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>InkLeaf · EPUB 书架与深色阅读器</title>
+    <meta
+      name="description"
+      content="纯本地 EPUB 书架与深色阅读器，原生 DOM 渲染，完美兼容 Chrome 右侧 Ask Gemini 划词与截图问答。"
+    />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="stylesheet" href="./app.css" />
+  </head>
+  <body data-view="shelf">
+    <!-- Hidden EPUB file input (supports multi-select import) -->
+    <input
+      id="file-input"
+      type="file"
+      accept=".epub,application/epub+zip"
+      multiple
+      hidden
+    />
+
+    <!-- ==================== VIEW 1: BOOKSHELF ==================== -->
+    <section id="shelf-view" class="shelf-view" aria-label="我的书架">
+      <header class="shelf-header">
+        <div class="shelf-brand">
+          <img src="./icon.svg" alt="" class="brand-icon" width="24" height="24" />
+          <span class="brand-name">InkLeaf</span>
+          <span id="shelf-count-pill" class="count-pill">0 本书</span>
+        </div>
+
+        <div class="shelf-actions">
+          <div class="search-wrap" id="shelf-search-wrap" hidden>
+            <input
+              id="shelf-search"
+              type="search"
+              placeholder="搜索书名或作者…"
+              aria-label="搜索书架"
+            />
+          </div>
+          <button
+            id="btn-theme-shelf"
+            class="text-btn"
+            type="button"
+            title="切换深色 / 跟随系统 / 浅色"
+          >
+            深色
+          </button>
+          <label class="primary-btn" for="file-input">+ 导入 EPUB</label>
+        </div>
+      </header>
+
+      <main class="shelf-main" id="shelf-main">
+        <!-- Continue Reading Banner (shown when at least 1 book exists) -->
+        <section id="recent-banner" class="recent-banner" hidden>
+          <div id="recent-cover" class="recent-cover" aria-hidden="true"></div>
+          <div class="recent-info">
+            <div class="recent-eyebrow">最近阅读</div>
+            <h1 id="recent-title" class="recent-title"></h1>
+            <p id="recent-meta" class="recent-meta"></p>
+            <div class="progress-row">
+              <div class="progress-track">
+                <div id="recent-progress-fill" class="progress-fill"></div>
+              </div>
+              <span id="recent-progress-text" class="progress-text">0%</span>
+            </div>
+            <div class="recent-cta">
+              <button id="btn-recent-continue" class="accent-btn" type="button">
+                继续阅读
+              </button>
+              <button id="btn-recent-jump" class="secondary-btn" type="button">
+                选章节 / 重要位置
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Empty Shelf Dropzone -->
+        <section id="shelf-empty" class="shelf-empty">
+          <div class="empty-card">
+            <img src="./icon.svg" alt="" class="empty-logo" width="48" height="48" />
+            <h1>导入你的第一本 EPUB</h1>
+            <p class="empty-desc">
+              拖入任意 <code>.epub</code> 文件即可存入本地书架。正文以原生网页 DOM 渲染，打开 Chrome 右侧 <strong>Gemini</strong> 即可直接划词提问或截图框选，无需启动本地服务。
+            </p>
+            <label class="accent-btn large" for="file-input">选择 .epub 文件（支持多选）</label>
+            <p class="empty-note">所有书籍、阅读进度与重要位置均保存在你的浏览器本地，不上传至任何服务器。</p>
+          </div>
+        </section>
+
+        <!-- Library Grid -->
+        <section id="shelf-grid-section" class="shelf-grid-section" hidden>
+          <div class="section-head">
+            <h2 id="shelf-section-title">全部书籍</h2>
+            <span class="section-hint">可直接将新 EPUB 拖入页面任意处导入</span>
+          </div>
+          <div id="book-grid" class="book-grid" role="list"></div>
+          <div id="shelf-no-match" class="shelf-no-match" hidden>没有找到匹配的书籍</div>
+        </section>
+      </main>
+    </section>
+
+    <!-- ==================== VIEW 2: EPUB READER ==================== -->
+    <section id="reader-view" class="reader-view" hidden aria-label="EPUB 阅读器">
+      <header class="toolbar" id="toolbar">
+        <div class="tb-left">
+          <button
+            id="btn-back-shelf"
+            class="text-btn back-btn"
+            type="button"
+            title="保存进度并返回书架"
+          >
+            ← 书架
+          </button>
+          <button
+            id="btn-toc"
+            class="icon-btn"
+            type="button"
+            title="目录与重要位置"
+            aria-label="切换目录与重要位置"
+          >
+            ☰
+          </button>
+          <span id="book-title" class="book-title">InkLeaf</span>
+        </div>
+
+        <div class="tb-center">
+          <button id="btn-prev" class="icon-btn" type="button" title="上一章 (←)" aria-label="上一章">
+            ‹
+          </button>
+          <span id="chapter-counter" class="counter">0 / 0</span>
+          <button id="btn-next" class="icon-btn" type="button" title="下一章 (→)" aria-label="下一章">
+            ›
+          </button>
+          <span class="sep"></span>
+          <button id="btn-zoom-out" class="icon-btn" type="button" title="缩小字号" aria-label="缩小字号">
+            −
+          </button>
+          <span id="zoom-label" class="counter">100%</span>
+          <button id="btn-zoom-in" class="icon-btn" type="button" title="放大字号" aria-label="放大字号">
+            +
+          </button>
+        </div>
+
+        <div class="tb-right">
+          <button
+            id="btn-add-bookmark"
+            class="text-btn bookmark-btn"
+            type="button"
+            title="把当前位置或划选句标为重要位置（方便下次直接跳到这里）"
+          >
+            ★ 标记位置
+          </button>
+          <button
+            id="btn-theme-reader"
+            class="text-btn"
+            type="button"
+            title="切换深色 / 跟随系统 / 浅色"
+          >
+            深色
+          </button>
+        </div>
+
+        <div class="read-progress" aria-hidden="true">
+          <div id="read-progress-fill"></div>
+        </div>
+      </header>
+
+      <div class="workspace" id="workspace">
+        <aside class="toc-drawer" id="toc-drawer" aria-label="目录与重要位置">
+          <div class="drawer-tabs" role="tablist">
+            <button
+              id="tab-toc"
+              class="drawer-tab active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+            >
+              目录
+            </button>
+            <button
+              id="tab-bookmarks"
+              class="drawer-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+            >
+              重要位置 <span id="drawer-bm-count" class="tab-badge">0</span>
+            </button>
+            <button id="btn-toc-close" class="icon-btn" type="button" aria-label="关闭侧栏">
+              ✕
+            </button>
+          </div>
+
+          <nav id="toc-list" class="toc-list"></nav>
+
+          <div id="bookmark-panel" class="bookmark-panel" hidden>
+            <div class="bm-panel-head">
+              <button id="btn-drawer-add-bm" class="secondary-btn full" type="button">
+                + 标记当前位置为重要位置
+              </button>
+            </div>
+            <div id="bookmark-list" class="bookmark-list"></div>
+          </div>
+        </aside>
+        <div id="toc-backdrop" class="toc-backdrop" hidden></div>
+
+        <main class="reader-viewport" id="reader-viewport">
+          <article id="epub-sheet" class="epub-sheet">
+            <div id="epub-content" class="epub-prose"></div>
+            <footer class="chapter-footer">
+              <button id="btn-footer-prev" class="text-btn" type="button">← 上一章</button>
+              <span id="chapter-footer-meta" class="footer-meta"></span>
+              <button id="btn-footer-next" class="text-btn" type="button">下一章 →</button>
+            </footer>
+          </article>
+        </main>
+      </div>
+    </section>
+
+    <!-- ==================== MODAL: JUMP TO CHAPTER / BOOKMARK FROM SHELF ==================== -->
+    <div id="jump-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="jump-modal-title">
+      <div class="modal-box">
+        <div class="modal-head">
+          <div class="modal-title-wrap">
+            <h2 id="jump-modal-title" class="modal-title"></h2>
+            <p id="jump-modal-sub" class="modal-sub"></p>
+          </div>
+          <button id="btn-jump-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
+        </div>
+
+        <div class="modal-bar">
+          <div class="modal-tabs" role="tablist">
+            <button id="jump-tab-chapters" class="drawer-tab active" type="button" role="tab">
+              目录章节
+            </button>
+            <button id="jump-tab-bookmarks" class="drawer-tab" type="button" role="tab">
+              重要位置 <span id="jump-bm-count" class="tab-badge">0</span>
+            </button>
+          </div>
+          <button id="btn-jump-resume" class="accent-btn small" type="button">
+            从上次位置继续
+          </button>
+        </div>
+
+        <div id="jump-chapters-list" class="modal-list"></div>
+        <div id="jump-bookmarks-list" class="modal-list" hidden></div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: ADD BOOKMARK / IMPORTANT SPOT ==================== -->
+    <div id="bm-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="bm-modal-title">
+      <div class="modal-box compact-modal">
+        <div class="modal-head">
+          <h2 id="bm-modal-title" class="modal-title">标记为重要位置</h2>
+          <button id="btn-bm-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
+        </div>
+        <form id="bm-form" class="bm-form">
+          <div class="bm-preview-label">位置摘录</div>
+          <blockquote id="bm-quote-preview" class="bm-quote-preview"></blockquote>
+          <label class="bm-input-label" for="bm-note-input">备注（可选，方便在书架快速识别）</label>
+          <input
+            id="bm-note-input"
+            type="text"
+            maxlength="80"
+            placeholder="例如：核心论点、第二部分开头、重点概念…"
+          />
+          <div class="bm-form-actions">
+            <button id="btn-bm-cancel" class="secondary-btn" type="button">取消</button>
+            <button class="accent-btn" type="submit">保存位置</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Drag & Drop Overlay -->
+    <div id="drop-overlay" class="drop-overlay" hidden>
+      <div class="drop-box">松开鼠标导入 EPUB 到本地书架</div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

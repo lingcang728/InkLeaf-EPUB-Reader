@@ -74,9 +74,8 @@ export function ExtensionModal({ open, onClose }: ExtensionModalProps) {
 
         <div className="p-5 space-y-4 text-[13px] leading-relaxed text-zinc-700 dark:text-zinc-300">
           <p>
-            该压缩包包含完整的零依赖 Chrome 扩展（<code>manifest.json</code>、
-            <code>background.js</code>、<code>viewer.html/css/js</code>），仅专注打开
-            EPUB，支持原生 DOM 划词带入 Chrome Ask Gemini、实时深色模式检测与右侧栏挤压自适应。
+            该压缩包包含零本地服务的 Chrome 扩展（<code>manifest.json</code>、
+            <code>background.js</code>、<code>bridge.js</code> 与图标）。点击插件图标直接打开 HTTPS 静态托管的本地书架与阅读器，彻底解决 Chrome 右侧 Gemini 报 <code>This tab can't be read</code> 的问题，所有 EPUB 与进度 100% 保留在你的浏览器本地。
           </p>
 
           <ol className="space-y-2 list-decimal list-inside text-zinc-700 dark:text-zinc-300 bg-zinc-50 dark:bg-[#141518] border border-zinc-200 dark:border-white/[0.08] rounded-md p-3.5">
@@ -86,8 +85,7 @@ export function ExtensionModal({ open, onClose }: ExtensionModalProps) {
             </li>
             <li>点击「加载已解压的扩展程序」，选中解压后的文件夹。</li>
             <li>
-              进入扩展「详情」开启「允许访问文件网址」，之后直接将本地 <code>.epub</code>{' '}
-              拖进 Chrome 标签页即可打开。
+              点击 Chrome 工具栏上的 InkLeaf 图标即可打开书架并导入本地 <code>.epub</code>，直接配合右侧 Ask Gemini 划词与截图问答（可选开启「允许访问文件网址」以支持直接拖到地址栏）。
             </li>
           </ol>
 
