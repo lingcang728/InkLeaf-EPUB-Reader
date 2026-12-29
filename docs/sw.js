@@ -1,5 +1,5 @@
 // InkLeaf Offline Shell Service Worker (Network-First with Cache Fallback)
-const CACHE_NAME = 'inkleaf-shell-v1';
+const CACHE_NAME = 'inkleaf-shell-v2';
 const SHELL_ASSETS = [
   './',
   './index.html',

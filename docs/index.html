@@ -13,11 +13,19 @@
     <link rel="stylesheet" href="./app.css" />
   </head>
   <body data-view="shelf">
-    <!-- Hidden EPUB file input (supports multi-select import) -->
+    <!-- Hidden file & folder inputs -->
     <input
       id="file-input"
       type="file"
       accept=".epub,application/epub+zip"
+      multiple
+      hidden
+    />
+    <input
+      id="folder-input"
+      type="file"
+      webkitdirectory
+      directory
       multiple
       hidden
     />
@@ -48,7 +56,10 @@
           >
             深色
           </button>
-          <label class="primary-btn" for="file-input">+ 导入 EPUB</label>
+          <label class="secondary-btn compact-btn" for="folder-input" title="扫描整个文件夹（含子目录）批量挑选导入 EPUB">
+            导入文件夹
+          </label>
+          <label class="primary-btn" for="file-input">+ 导入文件</label>
         </div>
       </header>
 
@@ -81,12 +92,15 @@
         <section id="shelf-empty" class="shelf-empty">
           <div class="empty-card">
             <img src="./icon.svg" alt="" class="empty-logo" width="48" height="48" />
-            <h1>导入你的第一本 EPUB</h1>
+            <h1>导入你的 EPUB 书库</h1>
             <p class="empty-desc">
-              拖入任意 <code>.epub</code> 文件即可存入本地书架。正文以原生网页 DOM 渲染，打开 Chrome 右侧 <strong>Gemini</strong> 即可直接划词提问或截图框选，无需启动本地服务。
+              支持直接导入整个书库文件夹，或拖入任意 <code>.epub</code> 文件 / 文件夹。正文以原生网页 DOM 渲染，打开 Chrome 右侧 <strong>Gemini</strong> 即可直接划词提问或截图框选，无需启动本地服务。
             </p>
-            <label class="accent-btn large" for="file-input">选择 .epub 文件（支持多选）</label>
-            <p class="empty-note">所有书籍、阅读进度与重要位置均保存在你的浏览器本地，不上传至任何服务器。</p>
+            <div class="empty-actions">
+              <label class="accent-btn large" for="folder-input">导入整个文件夹</label>
+              <label class="secondary-btn large" for="file-input">选择 .epub 文件</label>
+            </div>
+            <p class="empty-note">流式按需解析，一次导入上百本也能保持低内存占用；所有数据均保留在浏览器本地，绝不上传。</p>
           </div>
         </section>
 
@@ -94,9 +108,12 @@
         <section id="shelf-grid-section" class="shelf-grid-section" hidden>
           <div class="section-head">
             <h2 id="shelf-section-title">全部书籍</h2>
-            <span class="section-hint">可直接将新 EPUB 拖入页面任意处导入</span>
+            <span class="section-hint">支持直接拖入 .epub 文件或整个文件夹</span>
           </div>
           <div id="book-grid" class="book-grid" role="list"></div>
+          <div id="shelf-load-more-wrap" class="load-more-wrap" hidden>
+            <button id="btn-load-more" class="secondary-btn" type="button">加载更多书籍</button>
+          </div>
           <div id="shelf-no-match" class="shelf-no-match" hidden>没有找到匹配的书籍</div>
         </section>
       </main>
@@ -220,6 +237,59 @@
       </div>
     </section>
 
+    <!-- ==================== MODAL: FOLDER / BATCH IMPORT PICKER ==================== -->
+    <div id="batch-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="batch-modal-title">
+      <div class="modal-box batch-modal-box">
+        <div class="modal-head">
+          <div class="modal-title-wrap">
+            <h2 id="batch-modal-title" class="modal-title">批量导入 EPUB</h2>
+            <p id="batch-modal-sub" class="modal-sub"></p>
+          </div>
+          <button id="btn-batch-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
+        </div>
+
+        <!-- Step A: Picker controls -->
+        <div id="batch-picker-view" class="batch-picker-view">
+          <div class="batch-tools">
+            <input
+              id="batch-filter"
+              type="search"
+              placeholder="筛选文件名或子目录…"
+              aria-label="筛选待导入文件"
+            />
+            <div class="batch-quick-btns">
+              <button id="btn-batch-all" class="text-btn" type="button">全选新书</button>
+              <button id="btn-batch-none" class="text-btn" type="button">全不选</button>
+            </div>
+          </div>
+          <div id="batch-list" class="modal-list batch-list"></div>
+          <div class="batch-foot">
+            <span id="batch-selected-summary" class="batch-summary"></span>
+            <div class="batch-foot-btns">
+              <button id="btn-batch-cancel" class="secondary-btn" type="button">取消</button>
+              <button id="btn-batch-start" class="accent-btn" type="button">一键导入</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step B: Streaming import progress -->
+        <div id="batch-progress-view" class="batch-progress-view" hidden>
+          <p id="batch-progress-title" class="batch-progress-title">正在逐本流式导入…</p>
+          <div class="progress-row">
+            <div class="progress-track">
+              <div id="batch-progress-fill" class="progress-fill"></div>
+            </div>
+            <span id="batch-progress-pct" class="progress-text">0%</span>
+          </div>
+          <p id="batch-progress-detail" class="batch-progress-detail"></p>
+          <div class="batch-foot">
+            <span class="batch-summary">逐本解析完立即释放内存，可放心导入上百本书</span>
+            <button id="btn-batch-abort" class="secondary-btn" type="button">停止剩余</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- ==================== MODAL: JUMP TO CHAPTER / BOOKMARK FROM SHELF ==================== -->
     <div id="jump-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="jump-modal-title">
       <div class="modal-box">
@@ -277,7 +347,7 @@
 
     <!-- Drag & Drop Overlay -->
     <div id="drop-overlay" class="drop-overlay" hidden>
-      <div class="drop-box">松开鼠标导入 EPUB 到本地书架</div>
+      <div class="drop-box">松开鼠标导入 EPUB 文件或整个文件夹</div>
     </div>
 
     <!-- Toast Notification -->

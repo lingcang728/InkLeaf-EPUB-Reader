@@ -1,29 +1,34 @@
 // InkLeaf Standalone Bookshelf & EPUB Dark Reader (Zero External Dependencies)
-// Native top-level DOM rendering for full Chrome Ask Gemini compatibility.
+// Low-memory streaming Blob architecture + native top-level DOM for Chrome Ask Gemini.
 (() => {
   'use strict';
 
   const DB_NAME = 'inkleaf-library-v2';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
   const META_STORE = 'meta';
+  const TOC_STORE = 'toc';
   const FILES_STORE = 'files';
   const THEME_KEY = 'inkleaf-theme';
   const LOCAL_PROGRESS_PREFIX = 'inkleaf-prog:';
   const EXT_CHANNEL = 'inkleaf-ext';
+  const SHELF_BATCH_SIZE = 36;
+  const COVER_MAX_WIDTH = 160;
 
   const state = {
     view: 'shelf', // 'shelf' | 'reader'
-    books: [], // array of light meta records sorted by updatedAt desc
+    books: [], // ultra-light meta records only (no TOC arrays, no book bytes)
     searchQuery: '',
+    shelfVisibleCount: SHELF_BATCH_SIZE,
     themeMode: localStorage.getItem(THEME_KEY) || 'dark',
-    // Active reader session
-    activeBook: null, // { key, title, author, chapters: [{ title, href, html }], toc: [...] }
-    activeMeta: null, // light meta record currently open
+    // Active reader session (lazy chapter + lazy chapter-image decoding)
+    activeBook: null, // { key, title, author, zip, chapters: [{ title, href }], toc, imageMap }
+    activeMeta: null,
     chapterIndex: 0,
+    chapterRenderSeq: 0,
     fontScale: 100,
     tocOpen: false,
-    drawerTab: 'toc', // 'toc' | 'bookmarks'
-    objectUrls: [],
+    drawerTab: 'toc',
+    chapterObjectUrls: [],
     anchor: null,
     pendingScrollTop: 0,
     pendingFragment: null,
@@ -31,15 +36,22 @@
     jumpBookKey: null,
     jumpTab: 'chapters',
     pendingBookmarkDraft: null,
+    // Batch / folder import state
+    batchItems: [], // [{ id, file, name, relPath, size, exists, selected }]
+    batchFilter: '',
+    batchRunning: false,
+    batchAborted: false,
     // Extension chunk transfers
     transfers: new Map(),
   };
 
   const els = {
     fileInput: document.getElementById('file-input'),
+    folderInput: document.getElementById('folder-input'),
     shelfView: document.getElementById('shelf-view'),
     readerView: document.getElementById('reader-view'),
     // Shelf
+    shelfMain: document.getElementById('shelf-main'),
     shelfCountPill: document.getElementById('shelf-count-pill'),
     shelfSearchWrap: document.getElementById('shelf-search-wrap'),
     shelfSearch: document.getElementById('shelf-search'),
@@ -56,7 +68,28 @@
     shelfGridSection: document.getElementById('shelf-grid-section'),
     shelfSectionTitle: document.getElementById('shelf-section-title'),
     bookGrid: document.getElementById('book-grid'),
+    shelfLoadMoreWrap: document.getElementById('shelf-load-more-wrap'),
+    btnLoadMore: document.getElementById('btn-load-more'),
     shelfNoMatch: document.getElementById('shelf-no-match'),
+    // Batch / Folder Import Modal
+    batchModal: document.getElementById('batch-modal'),
+    batchModalTitle: document.getElementById('batch-modal-title'),
+    batchModalSub: document.getElementById('batch-modal-sub'),
+    btnBatchClose: document.getElementById('btn-batch-close'),
+    batchPickerView: document.getElementById('batch-picker-view'),
+    batchFilter: document.getElementById('batch-filter'),
+    btnBatchAll: document.getElementById('btn-batch-all'),
+    btnBatchNone: document.getElementById('btn-batch-none'),
+    batchList: document.getElementById('batch-list'),
+    batchSelectedSummary: document.getElementById('batch-selected-summary'),
+    btnBatchCancel: document.getElementById('btn-batch-cancel'),
+    btnBatchStart: document.getElementById('btn-batch-start'),
+    batchProgressView: document.getElementById('batch-progress-view'),
+    batchProgressTitle: document.getElementById('batch-progress-title'),
+    batchProgressFill: document.getElementById('batch-progress-fill'),
+    batchProgressPct: document.getElementById('batch-progress-pct'),
+    batchProgressDetail: document.getElementById('batch-progress-detail'),
+    btnBatchAbort: document.getElementById('btn-batch-abort'),
     // Reader
     btnBackShelf: document.getElementById('btn-back-shelf'),
     btnToc: document.getElementById('btn-toc'),
@@ -109,7 +142,7 @@
     toast: document.getElementById('toast'),
   };
 
-  // ==================== 1. TOAST & UTILITIES ====================
+  // ==================== 1. UTILITIES ====================
   let toastTimer = null;
   function showToast(message, durationMs = 3400) {
     if (!message) return;
@@ -121,15 +154,16 @@
     }, durationMs);
   }
 
-  function hashBuffer(buffer) {
-    const bytes = new Uint8Array(buffer);
-    let h = 0x811c9dc5;
-    const step = bytes.length > 2000000 ? Math.ceil(bytes.length / 2000000) : 1;
-    for (let i = 0; i < bytes.length; i += step) {
-      h ^= bytes[i];
-      h = Math.imul(h, 0x01000193);
-    }
-    return (h >>> 0).toString(36);
+  function yieldToBrowser() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
+    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+    return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
   }
 
   function formatRelativeTime(ts) {
@@ -146,6 +180,29 @@
     const s = String(str || '').replace(/\s+/g, ' ').trim();
     if (!maxLen || s.length <= maxLen) return s;
     return s.slice(0, maxLen).trim() + '…';
+  }
+
+  // O(1) memory fingerprint: reads at most 192 KiB (head + middle + tail) from Blob
+  async function computeBlobKey(blob) {
+    const size = blob.size || 0;
+    const WIN = 65536;
+    let h = 0x811c9dc5;
+    function mixBytes(buf) {
+      const u = new Uint8Array(buf);
+      for (let i = 0; i < u.length; i++) {
+        h ^= u[i];
+        h = Math.imul(h, 0x01000193);
+      }
+    }
+    if (size <= WIN * 3) {
+      mixBytes(await blob.arrayBuffer());
+    } else {
+      const mid = Math.floor((size - WIN) / 2);
+      mixBytes(await blob.slice(0, WIN).arrayBuffer());
+      mixBytes(await blob.slice(mid, mid + WIN).arrayBuffer());
+      mixBytes(await blob.slice(size - WIN, size).arrayBuffer());
+    }
+    return 'epub:' + size + ':' + (h >>> 0).toString(36);
   }
 
   function makeFallbackCover(title) {
@@ -169,6 +226,7 @@
       img.src = coverDataUrl;
       img.alt = title || '封面';
       img.loading = 'lazy';
+      img.decoding = 'async';
       container.appendChild(img);
     } else {
       container.appendChild(makeFallbackCover(title));
@@ -207,7 +265,7 @@
   els.btnThemeReader.addEventListener('click', cycleTheme);
   applyTheme();
 
-  // ==================== 3. INDEXEDDB V2 (SPLIT META + FILES) ====================
+  // ==================== 3. INDEXEDDB V2 (3-STORE SPLIT: META / TOC / FILES) ====================
   let dbPromise = null;
   function openDb() {
     if (!dbPromise) {
@@ -217,6 +275,9 @@
           const db = req.result;
           if (!db.objectStoreNames.contains(META_STORE)) {
             db.createObjectStore(META_STORE, { keyPath: 'key' });
+          }
+          if (!db.objectStoreNames.contains(TOC_STORE)) {
+            db.createObjectStore(TOC_STORE, { keyPath: 'key' });
           }
           if (!db.objectStoreNames.contains(FILES_STORE)) {
             db.createObjectStore(FILES_STORE, { keyPath: 'key' });
@@ -266,13 +327,14 @@
     );
   }
 
-  function idbSaveBook(meta, bytes) {
+  function idbSaveBook(meta, tocRecord, blob) {
     return openDb().then(
       (db) =>
         new Promise((resolve, reject) => {
-          const tx = db.transaction([META_STORE, FILES_STORE], 'readwrite');
+          const tx = db.transaction([META_STORE, TOC_STORE, FILES_STORE], 'readwrite');
           tx.objectStore(META_STORE).put(meta);
-          tx.objectStore(FILES_STORE).put({ key: meta.key, bytes });
+          tx.objectStore(TOC_STORE).put(tocRecord);
+          tx.objectStore(FILES_STORE).put({ key: meta.key, blob });
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error);
           tx.onabort = () => reject(tx.error);
@@ -284,8 +346,9 @@
     return openDb().then(
       (db) =>
         new Promise((resolve, reject) => {
-          const tx = db.transaction([META_STORE, FILES_STORE], 'readwrite');
+          const tx = db.transaction([META_STORE, TOC_STORE, FILES_STORE], 'readwrite');
           tx.objectStore(META_STORE).delete(key);
+          tx.objectStore(TOC_STORE).delete(key);
           tx.objectStore(FILES_STORE).delete(key);
           tx.oncomplete = () => resolve();
           tx.onerror = () => reject(tx.error);
@@ -316,33 +379,56 @@
     return (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a;
   }
 
-  // ==================== 4. PURE-JS EPUB PARSER (ZERO DEPENDENCIES) ====================
-  function parseZip(buffer) {
-    const bytes = new Uint8Array(buffer);
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    let eocd = -1;
-    const minOff = Math.max(0, bytes.byteLength - 65557);
-    for (let i = bytes.byteLength - 22; i >= minOff; i--) {
-      if (view.getUint32(i, true) === 0x06054b50) {
-        eocd = i;
+  function stripLegacyHeavyMeta(meta) {
+    // Keep in-memory shelf objects ultra-lean even for books imported under DB v1
+    if (!meta) return meta;
+    const copy = { ...meta };
+    delete copy.chapters;
+    delete copy.toc;
+    return copy;
+  }
+
+  // ==================== 4. ON-DEMAND BLOB-SLICED ZIP READER (ZERO FULL-FILE RAM LOAD) ====================
+  async function parseZipFromBlob(blob) {
+    const size = blob.size;
+    if (size < 22) throw new Error('无效的 EPUB/ZIP 文件');
+
+    const tailLen = Math.min(size, 65557);
+    const tailStart = size - tailLen;
+    const tailBuf = await blob.slice(tailStart, size).arrayBuffer();
+    const tailView = new DataView(tailBuf);
+
+    let eocdOff = -1;
+    for (let i = tailLen - 22; i >= 0; i--) {
+      if (tailView.getUint32(i, true) === 0x06054b50) {
+        eocdOff = i;
         break;
       }
     }
-    if (eocd === -1) throw new Error('无效的 EPUB/ZIP 文件');
-    const count = view.getUint16(eocd + 10, true);
-    let pos = view.getUint32(eocd + 16, true);
+    if (eocdOff === -1) throw new Error('无效的 EPUB/ZIP 文件');
+
+    const entryCount = tailView.getUint16(eocdOff + 10, true);
+    const cdSize = tailView.getUint32(eocdOff + 12, true);
+    const cdOffset = tailView.getUint32(eocdOff + 16, true);
+    if (cdOffset + cdSize > size) throw new Error('损坏的 ZIP 目录结构');
+
+    const cdBuf = await blob.slice(cdOffset, cdOffset + cdSize).arrayBuffer();
+    const cdBytes = new Uint8Array(cdBuf);
+    const cdView = new DataView(cdBuf);
     const dec = new TextDecoder('utf-8');
     const entries = new Map();
-    for (let i = 0; i < count; i++) {
-      if (pos + 46 > bytes.byteLength) break;
-      const method = view.getUint16(pos + 10, true);
-      const compSize = view.getUint32(pos + 20, true);
-      const nameLen = view.getUint16(pos + 28, true);
-      const extraLen = view.getUint16(pos + 30, true);
-      const commentLen = view.getUint16(pos + 32, true);
-      const lfhOffset = view.getUint32(pos + 42, true);
+
+    let pos = 0;
+    for (let i = 0; i < entryCount; i++) {
+      if (pos + 46 > cdBytes.byteLength) break;
+      const method = cdView.getUint16(pos + 10, true);
+      const compSize = cdView.getUint32(pos + 20, true);
+      const nameLen = cdView.getUint16(pos + 28, true);
+      const extraLen = cdView.getUint16(pos + 30, true);
+      const commentLen = cdView.getUint16(pos + 32, true);
+      const lfhOffset = cdView.getUint32(pos + 42, true);
       const name = dec
-        .decode(bytes.subarray(pos + 46, pos + 46 + nameLen))
+        .decode(cdBytes.subarray(pos + 46, pos + 46 + nameLen))
         .replace(/\\/g, '/');
       entries.set(name.replace(/^\/+/, '').toLowerCase(), {
         name,
@@ -357,16 +443,18 @@
       const key = String(path || '').replace(/^\/+/, '').replace(/\\/g, '/').toLowerCase();
       const entry = entries.get(key);
       if (!entry) return null;
-      const lfh = entry.lfhOffset;
-      const nLen = view.getUint16(lfh + 26, true);
-      const eLen = view.getUint16(lfh + 28, true);
-      const start = lfh + 30 + nLen + eLen;
-      const slice = bytes.subarray(start, start + entry.compSize);
-      if (entry.method === 0) return new Uint8Array(slice);
+      const lfhBuf = await blob.slice(entry.lfhOffset, entry.lfhOffset + 30).arrayBuffer();
+      const lfhView = new DataView(lfhBuf);
+      const nLen = lfhView.getUint16(26, true);
+      const eLen = lfhView.getUint16(28, true);
+      const dataStart = entry.lfhOffset + 30 + nLen + eLen;
+      const compBuf = await blob.slice(dataStart, dataStart + entry.compSize).arrayBuffer();
+
+      if (entry.method === 0) return new Uint8Array(compBuf);
       if (entry.method === 8) {
         const ds = new DecompressionStream('deflate-raw');
         const w = ds.writable.getWriter();
-        const wp = w.write(new Uint8Array(slice)).then(() => w.close());
+        const wp = w.write(new Uint8Array(compBuf)).then(() => w.close());
         const chunks = [];
         const r = ds.readable.getReader();
         let total = 0;
@@ -469,70 +557,11 @@
     return items;
   }
 
-  function sanitizeHtml(raw, chapterIdx, assetMap, basePath) {
-    const doc = new DOMParser().parseFromString(raw, 'text/html');
-    doc.querySelectorAll('script,style,iframe,object,embed,link,meta').forEach((n) => n.remove());
-    let blockId = 0;
-    const blockTags = new Set([
-      'H1',
-      'H2',
-      'H3',
-      'H4',
-      'H5',
-      'H6',
-      'P',
-      'BLOCKQUOTE',
-      'PRE',
-      'UL',
-      'OL',
-      'FIGURE',
-      'TABLE',
-    ]);
-    doc.body.querySelectorAll('*').forEach((el) => {
-      for (const attr of Array.from(el.attributes)) {
-        const name = attr.name.toLowerCase();
-        if (
-          name.startsWith('on') ||
-          name === 'style' ||
-          name === 'bgcolor' ||
-          name === 'text' ||
-          name === 'color'
-        ) {
-          el.removeAttribute(attr.name);
-        } else if ((name === 'href' || name === 'src') && /^\s*javascript:/i.test(attr.value)) {
-          el.setAttribute(attr.name, '#');
-        }
-      }
-      if (el.tagName === 'IMG') {
-        const src = el.getAttribute('src');
-        if (src && !/^(https?:|data:|blob:)/i.test(src)) {
-          const resolved = resolvePath(basePath, src).toLowerCase();
-          if (assetMap.has(resolved)) el.setAttribute('src', assetMap.get(resolved));
-        }
-      }
-      if (el.tagName === 'IMAGE') {
-        const href = el.getAttribute('xlink:href') || el.getAttribute('href');
-        if (href && !/^(https?:|data:|blob:)/i.test(href)) {
-          const resolved = resolvePath(basePath, href).toLowerCase();
-          if (assetMap.has(resolved)) {
-            el.setAttribute('href', assetMap.get(resolved));
-            el.removeAttribute('xlink:href');
-          }
-        }
-      }
-      if (blockTags.has(el.tagName)) {
-        el.setAttribute('data-block-id', 'ch' + chapterIdx + '-b' + blockId++);
-      }
-    });
-    const heading = cleanText(doc.body.querySelector('h1,h2,h3')?.textContent, 120);
-    return { html: doc.body.innerHTML, heading };
-  }
-
   async function createCoverThumbnail(bytes, mime) {
     if (!bytes || !bytes.byteLength) return null;
-    // Skip SVG or oversized broken data gracefully
     const blob = new Blob([bytes], { type: mime || 'image/jpeg' });
     const url = URL.createObjectURL(blob);
+    let canvas = null;
     try {
       const img = await new Promise((resolve, reject) => {
         const el = new Image();
@@ -540,27 +569,37 @@
         el.onerror = reject;
         el.src = url;
       });
-      const maxW = 240;
-      const ratio = img.naturalWidth > maxW ? maxW / img.naturalWidth : 1;
+      const ratio = img.naturalWidth > COVER_MAX_WIDTH ? COVER_MAX_WIDTH / img.naturalWidth : 1;
       const w = Math.max(1, Math.round(img.naturalWidth * ratio));
       const h = Math.max(1, Math.round(img.naturalHeight * ratio));
-      const canvas = document.createElement('canvas');
+      canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
       ctx.drawImage(img, 0, 0, w, h);
-      return canvas.toDataURL('image/jpeg', 0.78);
+      let out = canvas.toDataURL('image/webp', 0.72);
+      if (!out || !out.startsWith('data:image/webp')) {
+        out = canvas.toDataURL('image/jpeg', 0.72);
+      }
+      return out;
     } catch {
       return null;
     } finally {
       URL.revokeObjectURL(url);
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
     }
   }
 
-  async function parseEpub(buffer, fallbackName, { extractImages = true, extractCover = false } = {}) {
+  // Lightweight structure parse: reads ONLY container.xml + OPF + nav/ncx (+ optional cover).
+  // Never decompresses chapter HTMLs or inner book images!
+  async function parseEpubStructure(blob, fallbackName, { extractCover = false } = {}) {
     const dec = new TextDecoder('utf-8');
-    const zip = parseZip(buffer);
+    const zip = await parseZipFromBlob(blob);
+
     const containerBytes = await zip.readEntry('META-INF/container.xml');
     let opfPath = null;
     if (containerBytes) {
@@ -589,10 +628,10 @@
     const author = cleanText(creatorNode?.textContent, 100);
 
     const manifest = new Map();
-    const assetMap = new Map();
-    const objectUrls = [];
+    const imageMap = new Map(); // lowerFullPath -> { fullPath, mime }
     let navHref = null;
-    let ncxId = opfDoc.querySelector('spine')?.getAttribute('toc') || null;
+    const spineEl = opfDoc.getElementsByTagNameNS('*', 'spine')[0];
+    let ncxId = spineEl ? spineEl.getAttribute('toc') || null : null;
     let coverItem = null;
 
     const metaNodes = Array.from(opfDoc.getElementsByTagNameNS('*', 'meta'));
@@ -600,11 +639,8 @@
       (m) => (m.getAttribute('name') || '').toLowerCase() === 'cover',
     );
     const coverMetaId = coverMeta ? coverMeta.getAttribute('content') : null;
-    const spineEl = opfDoc.getElementsByTagNameNS('*', 'spine')[0];
-    if (!ncxId && spineEl) ncxId = spineEl.getAttribute('toc') || null;
 
-    const manifestItems = Array.from(opfDoc.getElementsByTagNameNS('*', 'item'));
-    for (const item of manifestItems) {
+    for (const item of Array.from(opfDoc.getElementsByTagNameNS('*', 'item'))) {
       const id = item.getAttribute('id') || '';
       const href = item.getAttribute('href') || '';
       const mt = item.getAttribute('media-type') || '';
@@ -615,29 +651,21 @@
 
       const isImage = mt.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|avif)$/i.test(href);
       if (isImage && href) {
+        const full = resolvePath(opfPath, href);
+        imageMap.set(full.toLowerCase(), { fullPath: full, mime: mt || guessMime(full) });
         if (props.includes('cover-image') || (coverMetaId && id === coverMetaId)) {
-          coverItem = { id, href, mt };
+          coverItem = { fullPath: full, mime: mt || guessMime(full) };
         } else if (!coverItem && /cover/i.test(id + ' ' + href)) {
-          coverItem = { id, href, mt };
-        }
-        if (extractImages) {
-          const full = resolvePath(opfPath, href);
-          const imgBytes = await zip.readEntry(full);
-          if (imgBytes) {
-            const url = URL.createObjectURL(new Blob([imgBytes], { type: mt || guessMime(full) }));
-            objectUrls.push(url);
-            assetMap.set(full.toLowerCase(), url);
-          }
+          coverItem = { fullPath: full, mime: mt || guessMime(full) };
         }
       }
     }
 
     let coverDataUrl = null;
     if (extractCover && coverItem) {
-      const fullCover = resolvePath(opfPath, coverItem.href);
-      const cBytes = await zip.readEntry(fullCover);
+      const cBytes = await zip.readEntry(coverItem.fullPath);
       if (cBytes) {
-        coverDataUrl = await createCoverThumbnail(cBytes, coverItem.mt || guessMime(fullCover));
+        coverDataUrl = await createCoverThumbnail(cBytes, coverItem.mime);
       }
     }
 
@@ -655,24 +683,18 @@
 
     const chapters = [];
     const pathToChapterIdx = new Map();
-
     for (const item of orderedItems) {
       const full = resolvePath(opfPath, item.href);
-      const rawBytes = await zip.readEntry(full);
-      if (!rawBytes) continue;
-      const { html, heading } = sanitizeHtml(dec.decode(rawBytes), chapters.length, assetMap, full);
-      if (!html.trim()) continue;
+      const lower = full.toLowerCase();
+      if (!zip.entries.has(lower)) continue;
       const idx = chapters.length;
-      pathToChapterIdx.set(full.toLowerCase(), idx);
+      pathToChapterIdx.set(lower, idx);
       chapters.push({
-        title: heading || '第 ' + (idx + 1) + ' 节',
+        title: '第 ' + (idx + 1) + ' 节',
         href: full,
-        html,
       });
     }
-
     if (!chapters.length) {
-      objectUrls.forEach((u) => URL.revokeObjectURL(u));
       throw new Error('未能提取到可读章节（文件可能受 DRM 加密或已损坏）');
     }
 
@@ -718,26 +740,106 @@
       });
     }
 
-    return { title, author, chapters, toc, coverDataUrl, objectUrls };
+    return { title, author, chapters, toc, coverDataUrl, imageMap, zip };
   }
 
-  // ==================== 5. BOOKSHELF MANAGEMENT ====================
+  // On-demand single-chapter sanitizer: decompresses ONLY images referenced by THIS chapter.
+  async function loadAndSanitizeChapter(book, chapterIdx) {
+    const ch = book.chapters[chapterIdx];
+    const rawBytes = await book.zip.readEntry(ch.href);
+    if (!rawBytes) {
+      return { html: '<p>（该章节内容为空）</p>', heading: ch.title, objectUrls: [] };
+    }
+    const raw = new TextDecoder('utf-8').decode(rawBytes);
+    const doc = new DOMParser().parseFromString(raw, 'text/html');
+    doc.querySelectorAll('script,style,iframe,object,embed,link,meta').forEach((n) => n.remove());
+
+    // Collect only images actually needed by this single chapter
+    const neededImgs = new Map(); // lowerFullPath -> elements
+    doc.body.querySelectorAll('img, image').forEach((el) => {
+      const isSvgImage = el.tagName.toLowerCase() === 'image';
+      const attrVal = isSvgImage
+        ? el.getAttribute('xlink:href') || el.getAttribute('href')
+        : el.getAttribute('src');
+      if (!attrVal || /^(https?:|data:|blob:)/i.test(attrVal)) return;
+      const resolved = resolvePath(ch.href, attrVal).toLowerCase();
+      if (book.imageMap.has(resolved) || book.zip.entries.has(resolved)) {
+        if (!neededImgs.has(resolved)) neededImgs.set(resolved, []);
+        neededImgs.get(resolved).push({ el, isSvgImage });
+      }
+    });
+
+    const objectUrls = [];
+    for (const [lowerPath, refs] of neededImgs.entries()) {
+      const info = book.imageMap.get(lowerPath) || {
+        fullPath: book.zip.entries.get(lowerPath)?.name || lowerPath,
+        mime: guessMime(lowerPath),
+      };
+      const imgBytes = await book.zip.readEntry(info.fullPath);
+      if (!imgBytes) continue;
+      const url = URL.createObjectURL(new Blob([imgBytes], { type: info.mime }));
+      objectUrls.push(url);
+      for (const { el, isSvgImage } of refs) {
+        if (isSvgImage) {
+          el.setAttribute('href', url);
+          el.removeAttribute('xlink:href');
+        } else {
+          el.setAttribute('src', url);
+        }
+      }
+    }
+
+    let blockId = 0;
+    const blockTags = new Set([
+      'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+      'P', 'BLOCKQUOTE', 'PRE', 'UL', 'OL', 'FIGURE', 'TABLE',
+    ]);
+    doc.body.querySelectorAll('*').forEach((el) => {
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (
+          name.startsWith('on') ||
+          name === 'style' ||
+          name === 'bgcolor' ||
+          name === 'text' ||
+          name === 'color'
+        ) {
+          el.removeAttribute(attr.name);
+        } else if ((name === 'href' || name === 'src') && /^\s*javascript:/i.test(attr.value)) {
+          el.setAttribute(attr.name, '#');
+        }
+      }
+      if (blockTags.has(el.tagName)) {
+        el.setAttribute('data-block-id', 'ch' + chapterIdx + '-b' + blockId++);
+      }
+    });
+
+    const heading = cleanText(doc.body.querySelector('h1,h2,h3')?.textContent, 120);
+    if (heading && ch.title.startsWith('第 ')) {
+      ch.title = heading;
+    }
+    return { html: doc.body.innerHTML, heading: heading || ch.title, objectUrls };
+  }
+
+  // ==================== 5. BOOKSHELF MANAGEMENT (PROGRESSIVE RENDER FOR 100+ BOOKS) ====================
   async function loadLibraryMeta() {
     try {
-      const all = await idbGetAllMeta();
-      for (const rec of all) {
-        const localProg = readLocalProgress(rec.key);
-        const merged = pickNewerProgress(rec.progress, localProg);
+      const rawAll = await idbGetAllMeta();
+      const lean = rawAll.map((rec) => {
+        const clean = stripLegacyHeavyMeta(rec);
+        const localProg = readLocalProgress(clean.key);
+        const merged = pickNewerProgress(clean.progress, localProg);
         if (merged) {
-          rec.progress = merged;
-          if ((merged.updatedAt || 0) > (rec.updatedAt || 0)) {
-            rec.updatedAt = merged.updatedAt;
+          clean.progress = merged;
+          if ((merged.updatedAt || 0) > (clean.updatedAt || 0)) {
+            clean.updatedAt = merged.updatedAt;
           }
         }
-        if (!Array.isArray(rec.bookmarks)) rec.bookmarks = [];
-      }
-      all.sort((a, b) => (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
-      state.books = all;
+        if (!Array.isArray(clean.bookmarks)) clean.bookmarks = [];
+        return clean;
+      });
+      lean.sort((a, b) => (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
+      state.books = lean;
     } catch {
       state.books = [];
     }
@@ -761,11 +863,118 @@
     }
     const chIdx = meta.progress.chapterIndex || 0;
     const total = meta.chapterCount || 1;
-    const chTitle =
-      meta.progress.chapterTitle ||
-      (meta.chapters && meta.chapters[chIdx] && meta.chapters[chIdx].title) ||
-      '第 ' + (chIdx + 1) + ' 章';
+    const chTitle = meta.progress.chapterTitle || '第 ' + (chIdx + 1) + ' 章';
     return '第 ' + (chIdx + 1) + '/' + total + ' 章 · ' + chTitle;
+  }
+
+  function getFilteredBooks() {
+    const q = state.searchQuery.trim().toLowerCase();
+    if (!q) return state.books;
+    return state.books.filter(
+      (b) =>
+        (b.title || '').toLowerCase().includes(q) ||
+        (b.author || '').toLowerCase().includes(q) ||
+        (b.fileName || '').toLowerCase().includes(q),
+    );
+  }
+
+  function buildBookCard(meta) {
+    const card = document.createElement('article');
+    card.className = 'book-card';
+    card.setAttribute('role', 'listitem');
+
+    const top = document.createElement('div');
+    top.className = 'book-card-top';
+    top.addEventListener('click', () => openBookByKey(meta.key));
+
+    const cover = document.createElement('div');
+    cover.className = 'book-cover';
+    renderCoverInto(cover, meta.coverDataUrl, meta.title);
+
+    const info = document.createElement('div');
+    info.className = 'book-meta';
+
+    const h3 = document.createElement('h3');
+    h3.className = 'book-card-title';
+    h3.textContent = meta.title;
+
+    const author = document.createElement('div');
+    author.className = 'book-card-author';
+    author.textContent = meta.author || meta.fileName || '本地 EPUB';
+
+    const spot = document.createElement('div');
+    spot.className = 'book-card-spot';
+    spot.textContent = getBookSpotLabel(meta);
+
+    const progRow = document.createElement('div');
+    progRow.className = 'book-card-progress';
+    const track = document.createElement('div');
+    track.className = 'progress-track';
+    const fill = document.createElement('div');
+    fill.className = 'progress-fill';
+    const cardPct = getBookPercent(meta);
+    fill.style.width = cardPct + '%';
+    track.appendChild(fill);
+    const pctText = document.createElement('span');
+    pctText.className = 'progress-text';
+    pctText.textContent = cardPct + '%';
+    progRow.appendChild(track);
+    progRow.appendChild(pctText);
+
+    info.appendChild(h3);
+    info.appendChild(author);
+    info.appendChild(spot);
+    info.appendChild(progRow);
+    top.appendChild(cover);
+    top.appendChild(info);
+
+    const foot = document.createElement('div');
+    foot.className = 'book-card-foot';
+
+    const badges = document.createElement('div');
+    badges.className = 'book-card-badges';
+    const timeSpan = document.createElement('span');
+    timeSpan.textContent = formatRelativeTime(meta.updatedAt);
+    badges.appendChild(timeSpan);
+    const bms = (meta.bookmarks || []).length;
+    if (bms > 0) {
+      const bmSpan = document.createElement('span');
+      bmSpan.className = 'bm-pill';
+      bmSpan.textContent = '★ ' + bms;
+      badges.appendChild(bmSpan);
+    }
+
+    const btns = document.createElement('div');
+    btns.className = 'book-card-btns';
+
+    const btnRead = document.createElement('button');
+    btnRead.type = 'button';
+    btnRead.className = 'card-action-btn primary';
+    btnRead.textContent = meta.progress ? '继续读' : '开始读';
+    btnRead.addEventListener('click', () => openBookByKey(meta.key));
+
+    const btnJump = document.createElement('button');
+    btnJump.type = 'button';
+    btnJump.className = 'card-action-btn';
+    btnJump.textContent = '章节/位置';
+    btnJump.addEventListener('click', () => openJumpModal(meta.key));
+
+    const btnDel = document.createElement('button');
+    btnDel.type = 'button';
+    btnDel.className = 'danger-btn';
+    btnDel.title = '从书架删除';
+    btnDel.textContent = '删除';
+    btnDel.addEventListener('click', () => confirmDeleteBook(meta));
+
+    btns.appendChild(btnRead);
+    btns.appendChild(btnJump);
+    btns.appendChild(btnDel);
+
+    foot.appendChild(badges);
+    foot.appendChild(btns);
+    card.appendChild(top);
+    card.appendChild(foot);
+    return card;
   }
 
   function renderShelf() {
@@ -785,7 +994,7 @@
     els.shelfGridSection.hidden = false;
     document.title = 'InkLeaf · 我的书架 (' + count + ')';
 
-    // Recent banner: top-most updated book
+    // Recent banner
     const recent = state.books[0];
     els.recentBanner.hidden = false;
     renderCoverInto(els.recentCover, recent.coverDataUrl, recent.title);
@@ -803,120 +1012,44 @@
     els.btnRecentContinue.onclick = () => openBookByKey(recent.key);
     els.btnRecentJump.onclick = () => openJumpModal(recent.key);
 
-    // Filtered grid
-    const q = state.searchQuery.trim().toLowerCase();
-    const filtered = q
-      ? state.books.filter(
-          (b) =>
-            (b.title || '').toLowerCase().includes(q) ||
-            (b.author || '').toLowerCase().includes(q) ||
-            (b.fileName || '').toLowerCase().includes(q),
-        )
-      : state.books;
-
+    // Progressive batch rendering so 150+ books never bloat DOM
+    const q = state.searchQuery.trim();
+    const filtered = getFilteredBooks();
     els.shelfSectionTitle.textContent = q
       ? '搜索结果 (' + filtered.length + '/' + count + ')'
       : '全部书籍 (' + count + ')';
+
+    const limit = Math.min(filtered.length, state.shelfVisibleCount);
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < limit; i++) {
+      frag.appendChild(buildBookCard(filtered[i]));
+    }
     els.bookGrid.innerHTML = '';
+    els.bookGrid.appendChild(frag);
     els.shelfNoMatch.hidden = filtered.length > 0;
 
-    for (const meta of filtered) {
-      const card = document.createElement('article');
-      card.className = 'book-card';
-      card.setAttribute('role', 'listitem');
+    const remaining = filtered.length - limit;
+    els.shelfLoadMoreWrap.hidden = remaining <= 0;
+    if (remaining > 0) {
+      els.btnLoadMore.textContent = '显示更多书籍（剩余 ' + remaining + ' 本）';
+    }
+  }
 
-      const top = document.createElement('div');
-      top.className = 'book-card-top';
-      top.addEventListener('click', () => openBookByKey(meta.key));
-
-      const cover = document.createElement('div');
-      cover.className = 'book-cover';
-      renderCoverInto(cover, meta.coverDataUrl, meta.title);
-
-      const info = document.createElement('div');
-      info.className = 'book-meta';
-
-      const h3 = document.createElement('h3');
-      h3.className = 'book-card-title';
-      h3.textContent = meta.title;
-
-      const author = document.createElement('div');
-      author.className = 'book-card-author';
-      author.textContent = meta.author || meta.fileName || '本地 EPUB';
-
-      const spot = document.createElement('div');
-      spot.className = 'book-card-spot';
-      spot.textContent = getBookSpotLabel(meta);
-
-      const progRow = document.createElement('div');
-      progRow.className = 'book-card-progress';
-      const track = document.createElement('div');
-      track.className = 'progress-track';
-      const fill = document.createElement('div');
-      fill.className = 'progress-fill';
-      const cardPct = getBookPercent(meta);
-      fill.style.width = cardPct + '%';
-      track.appendChild(fill);
-      const pctText = document.createElement('span');
-      pctText.className = 'progress-text';
-      pctText.textContent = cardPct + '%';
-      progRow.appendChild(track);
-      progRow.appendChild(pctText);
-
-      info.appendChild(h3);
-      info.appendChild(author);
-      info.appendChild(spot);
-      info.appendChild(progRow);
-      top.appendChild(cover);
-      top.appendChild(info);
-
-      const foot = document.createElement('div');
-      foot.className = 'book-card-foot';
-
-      const badges = document.createElement('div');
-      badges.className = 'book-card-badges';
-      const timeSpan = document.createElement('span');
-      timeSpan.textContent = formatRelativeTime(meta.updatedAt);
-      badges.appendChild(timeSpan);
-      const bms = (meta.bookmarks || []).length;
-      if (bms > 0) {
-        const bmSpan = document.createElement('span');
-        bmSpan.className = 'bm-pill';
-        bmSpan.textContent = '★ ' + bms;
-        badges.appendChild(bmSpan);
-      }
-
-      const btns = document.createElement('div');
-      btns.className = 'book-card-btns';
-
-      const btnRead = document.createElement('button');
-      btnRead.type = 'button';
-      btnRead.className = 'card-action-btn primary';
-      btnRead.textContent = meta.progress ? '继续读' : '开始读';
-      btnRead.addEventListener('click', () => openBookByKey(meta.key));
-
-      const btnJump = document.createElement('button');
-      btnJump.type = 'button';
-      btnJump.className = 'card-action-btn';
-      btnJump.textContent = '章节/位置';
-      btnJump.addEventListener('click', () => openJumpModal(meta.key));
-
-      const btnDel = document.createElement('button');
-      btnDel.type = 'button';
-      btnDel.className = 'danger-btn';
-      btnDel.title = '从书架删除';
-      btnDel.textContent = '删除';
-      btnDel.addEventListener('click', () => confirmDeleteBook(meta));
-
-      btns.appendChild(btnRead);
-      btns.appendChild(btnJump);
-      btns.appendChild(btnDel);
-
-      foot.appendChild(badges);
-      foot.appendChild(btns);
-      card.appendChild(top);
-      card.appendChild(foot);
-      els.bookGrid.appendChild(card);
+  function appendNextShelfBatch() {
+    const filtered = getFilteredBooks();
+    if (state.shelfVisibleCount >= filtered.length) return;
+    const start = state.shelfVisibleCount;
+    const nextLimit = Math.min(filtered.length, start + SHELF_BATCH_SIZE);
+    state.shelfVisibleCount = nextLimit;
+    const frag = document.createDocumentFragment();
+    for (let i = start; i < nextLimit; i++) {
+      frag.appendChild(buildBookCard(filtered[i]));
+    }
+    els.bookGrid.appendChild(frag);
+    const remaining = filtered.length - nextLimit;
+    els.shelfLoadMoreWrap.hidden = remaining <= 0;
+    if (remaining > 0) {
+      els.btnLoadMore.textContent = '显示更多书籍（剩余 ' + remaining + ' 本）';
     }
   }
 
@@ -939,78 +1072,334 @@
     }
   }
 
-  async function importEpubBuffers(entries, { autoOpenSingle = true } = {}) {
-    if (!entries || !entries.length) return;
-    let importedCount = 0;
-    let lastKey = null;
-    let lastError = '';
+  // ==================== 6. STREAMING SINGLE & FOLDER BATCH IMPORT ====================
+  async function importSingleBlob(blob, fileName) {
+    const key = await computeBlobKey(blob);
+    const existing = await idbGet(META_STORE, key).catch(() => null);
+    const parsed = await parseEpubStructure(blob, fileName, {
+      extractCover: !existing || !existing.coverDataUrl,
+    });
 
-    for (const item of entries) {
+    const now = Date.now();
+    const savedProgress = pickNewerProgress(existing && existing.progress, readLocalProgress(key));
+    const meta = {
+      key,
+      title: parsed.title,
+      author: parsed.author,
+      fileName,
+      size: blob.size || 0,
+      chapterCount: parsed.chapters.length,
+      coverDataUrl: (existing && existing.coverDataUrl) || parsed.coverDataUrl || null,
+      progress: savedProgress,
+      bookmarks: (existing && Array.isArray(existing.bookmarks) && existing.bookmarks) || [],
+      addedAt: (existing && existing.addedAt) || now,
+      updatedAt: now,
+    };
+    const tocRecord = {
+      key,
+      chapters: parsed.chapters,
+      toc: parsed.toc,
+    };
+
+    // Store raw Blob directly (Chrome streams it to IndexedDB Blob backing file, avoiding V8 heap duplication)
+    const storeBlob = blob.type === 'application/epub+zip' ? blob : blob.slice(0, blob.size, 'application/epub+zip');
+    await idbSaveBook(meta, tocRecord, storeBlob);
+    return { key, title: parsed.title, existed: Boolean(existing) };
+  }
+
+  async function handleIncomingFiles(files, { forcePicker = false, sourceLabel = '本地文件' } = {}) {
+    const epubs = Array.from(files || []).filter(
+      (f) => f && (/\.epub$/i.test(f.name) || f.type === 'application/epub+zip'),
+    );
+    if (!epubs.length) {
+      showToast('未找到 .epub 电子书文件');
+      return;
+    }
+
+    // Request persistent browser storage silently so large libraries aren't evicted
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persist().catch(() => {});
+    }
+
+    // Single direct file import -> stream immediately and open
+    if (epubs.length === 1 && !forcePicker) {
+      const f = epubs[0];
       try {
-        showToast('正在解析 ' + item.name + ' …', 8000);
-        const buf = item.buffer;
-        const key = 'file:' + buf.byteLength + ':' + hashBuffer(buf);
-        const existing = await idbGet(META_STORE, key).catch(() => null);
-        const parsed = await parseEpub(buf, item.name, {
-          extractImages: false,
-          extractCover: !existing || !existing.coverDataUrl,
-        });
-        parsed.objectUrls.forEach((u) => URL.revokeObjectURL(u));
-
-        const now = Date.now();
-        const savedProgress = pickNewerProgress(existing && existing.progress, readLocalProgress(key));
-        const meta = {
-          key,
-          title: parsed.title,
-          author: parsed.author,
-          fileName: item.name,
-          size: buf.byteLength,
-          chapterCount: parsed.chapters.length,
-          chapters: parsed.chapters.map((c) => ({ title: c.title, href: c.href })),
-          toc: parsed.toc,
-          coverDataUrl: (existing && existing.coverDataUrl) || parsed.coverDataUrl || null,
-          progress: savedProgress,
-          bookmarks: (existing && Array.isArray(existing.bookmarks) && existing.bookmarks) || [],
-          addedAt: (existing && existing.addedAt) || now,
-          updatedAt: now,
-        };
-
-        await idbSaveBook(meta, buf);
-        importedCount += 1;
-        lastKey = key;
+        showToast('正在解析 ' + f.name + ' …', 8000);
+        const res = await importSingleBlob(f, f.name);
+        await loadLibraryMeta();
+        showToast('已导入《' + res.title + '》');
+        await openBookByKey(res.key);
       } catch (err) {
-        lastError = (item.name || '文件') + '：' + (err && err.message ? err.message : '解析失败');
+        showToast((f.name || '文件') + '：' + (err && err.message ? err.message : '解析失败'), 5500);
+      }
+      return;
+    }
+
+    // Folder or multi-file batch -> open picker modal for one-click import or selective picking
+    openBatchModal(epubs, sourceLabel);
+  }
+
+  function openBatchModal(epubs, sourceLabel) {
+    // Fast duplicate hint by fileName + size (exact fingerprint dedup also runs during import)
+    const existingSigs = new Set(
+      state.books.map((b) => (b.fileName || '').toLowerCase() + '::' + (b.size || 0)),
+    );
+
+    // Sort naturally by path/name
+    const sorted = epubs.slice().sort((a, b) => {
+      const pa = (a.webkitRelativePath || a._relPath || a.name).toLowerCase();
+      const pb = (b.webkitRelativePath || b._relPath || b.name).toLowerCase();
+      return pa.localeCompare(pb, 'zh-CN');
+    });
+
+    state.batchItems = sorted.map((file, idx) => {
+      const relPath = file.webkitRelativePath || file._relPath || file.name;
+      const exists = existingSigs.has(file.name.toLowerCase() + '::' + (file.size || 0));
+      return {
+        id: idx,
+        file,
+        name: file.name,
+        relPath,
+        size: file.size || 0,
+        exists,
+        selected: !exists,
+      };
+    });
+
+    // If every single file already exists, still keep them unchecked with clear hint
+    const totalSize = state.batchItems.reduce((acc, it) => acc + it.size, 0);
+    const existingCount = state.batchItems.filter((it) => it.exists).length;
+
+    state.batchFilter = '';
+    state.batchRunning = false;
+    state.batchAborted = false;
+    els.batchFilter.value = '';
+    els.batchModalTitle.textContent = '从「' + sourceLabel + '」批量导入 EPUB';
+    els.batchModalSub.textContent =
+      '共扫描到 ' +
+      state.batchItems.length +
+      ' 本（' +
+      formatBytes(totalSize) +
+      '）' +
+      (existingCount ? ' · 其中 ' + existingCount + ' 本已在书架' : '');
+
+    els.batchPickerView.hidden = false;
+    els.batchProgressView.hidden = true;
+    els.btnBatchClose.hidden = false;
+    renderBatchList();
+    els.batchModal.hidden = false;
+  }
+
+  function closeBatchModal() {
+    if (state.batchRunning) return;
+    els.batchModal.hidden = true;
+    state.batchItems = [];
+    els.batchList.innerHTML = '';
+  }
+
+  function updateBatchSummary() {
+    let selectedCount = 0;
+    let selectedSize = 0;
+    for (const it of state.batchItems) {
+      if (it.selected) {
+        selectedCount += 1;
+        selectedSize += it.size;
+      }
+    }
+    els.batchSelectedSummary.textContent =
+      '已选 ' + selectedCount + ' / ' + state.batchItems.length + ' 本（' + formatBytes(selectedSize) + '）';
+    els.btnBatchStart.disabled = selectedCount === 0;
+    els.btnBatchStart.textContent = selectedCount > 0 ? '一键导入 ' + selectedCount + ' 本' : '请选择书籍';
+  }
+
+  function renderBatchList() {
+    const q = state.batchFilter.trim().toLowerCase();
+    const frag = document.createDocumentFragment();
+    let shown = 0;
+    for (const item of state.batchItems) {
+      if (
+        q &&
+        !item.name.toLowerCase().includes(q) &&
+        !item.relPath.toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      shown += 1;
+      const row = document.createElement('label');
+      row.className = 'batch-row';
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = item.selected;
+      cb.addEventListener('change', () => {
+        item.selected = cb.checked;
+        updateBatchSummary();
+      });
+
+      const info = document.createElement('div');
+      info.className = 'batch-row-info';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'batch-row-name';
+      nameEl.textContent = item.name.replace(/\.epub$/i, '');
+      info.appendChild(nameEl);
+
+      if (item.relPath !== item.name) {
+        const sub = document.createElement('div');
+        sub.className = 'batch-row-sub';
+        sub.textContent = item.relPath;
+        info.appendChild(sub);
+      }
+
+      row.appendChild(cb);
+      row.appendChild(info);
+
+      if (item.exists) {
+        const tag = document.createElement('span');
+        tag.className = 'batch-row-tag';
+        tag.textContent = '已在书架';
+        row.appendChild(tag);
+      }
+
+      const sizeEl = document.createElement('span');
+      sizeEl.className = 'batch-row-size';
+      sizeEl.textContent = formatBytes(item.size);
+      row.appendChild(sizeEl);
+
+      frag.appendChild(row);
+    }
+
+    els.batchList.innerHTML = '';
+    if (shown === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'bm-empty';
+      empty.textContent = '没有匹配的 .epub 文件';
+      els.batchList.appendChild(empty);
+    } else {
+      els.batchList.appendChild(frag);
+    }
+    updateBatchSummary();
+  }
+
+  async function runBatchStreamingImport() {
+    const queue = state.batchItems.filter((it) => it.selected);
+    if (!queue.length || state.batchRunning) return;
+
+    state.batchRunning = true;
+    state.batchAborted = false;
+    els.batchPickerView.hidden = true;
+    els.batchProgressView.hidden = false;
+    els.btnBatchClose.hidden = true;
+    els.btnBatchAbort.disabled = false;
+    els.btnBatchAbort.textContent = '停止剩余';
+
+    const total = queue.length;
+    let added = 0;
+    let updated = 0;
+    let failed = 0;
+
+    for (let i = 0; i < total; i++) {
+      if (state.batchAborted) break;
+      const item = queue[i];
+      const pct = Math.round((i / total) * 100);
+      els.batchProgressTitle.textContent =
+        '正在导入 ' + (i + 1) + ' / ' + total + ' · ' + item.name.replace(/\.epub$/i, '');
+      els.batchProgressFill.style.width = pct + '%';
+      els.batchProgressPct.textContent = pct + '%';
+      els.batchProgressDetail.textContent =
+        '新增 ' + added + ' 本 · 更新/去重 ' + updated + ' 本' + (failed ? ' · 失败 ' + failed + ' 本' : '');
+
+      try {
+        const res = await importSingleBlob(item.file, item.name);
+        if (res.existed) updated += 1;
+        else added += 1;
+      } catch {
+        failed += 1;
+      }
+
+      // Drop file reference immediately so GC can reclaim per-file objects
+      item.file = null;
+
+      // Refresh shelf every 8 books so user sees progress underneath without layout thrashing
+      if ((i + 1) % 8 === 0) {
+        await loadLibraryMeta();
+      }
+      await yieldToBrowser();
+    }
+
+    els.batchProgressFill.style.width = '100%';
+    els.batchProgressPct.textContent = '100%';
+
+    state.batchRunning = false;
+    closeBatchModal();
+    state.shelfVisibleCount = SHELF_BATCH_SIZE;
+    await loadLibraryMeta();
+
+    const parts = [];
+    if (added) parts.push('新增 ' + added + ' 本');
+    if (updated) parts.push('更新 ' + updated + ' 本');
+    if (failed) parts.push('失败 ' + failed + ' 本');
+    if (state.batchAborted) parts.push('（已停止剩余）');
+    showToast('批量导入完成：' + (parts.join('，') || '无新增'), 5000);
+  }
+
+  // Recursive drag-and-drop directory scanner (supports dropping entire folders onto the page!)
+  async function collectDroppedFiles(dataTransfer) {
+    const items = Array.from(dataTransfer.items || []);
+    const entries = items
+      .map((it) => (typeof it.webkitGetAsEntry === 'function' ? it.webkitGetAsEntry() : null))
+      .filter(Boolean);
+
+    if (!entries.length) {
+      return {
+        files: Array.from(dataTransfer.files || []),
+        hasDirectory: false,
+        folderName: '拖入文件',
+      };
+    }
+
+    const collected = [];
+    let hasDirectory = false;
+    let firstDirName = '';
+
+    async function readEntryNode(entry, prefix) {
+      if (entry.isFile) {
+        if (!/\.epub$/i.test(entry.name)) return;
+        const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
+        if (file) {
+          file._relPath = prefix ? prefix + '/' + file.name : file.name;
+          collected.push(file);
+        }
+      } else if (entry.isDirectory) {
+        hasDirectory = true;
+        if (!firstDirName) firstDirName = entry.name;
+        const reader = entry.createReader();
+        const nextPrefix = prefix ? prefix + '/' + entry.name : entry.name;
+        while (true) {
+          const batch = await new Promise((resolve) =>
+            reader.readEntries(resolve, () => resolve([])),
+          );
+          if (!batch || !batch.length) break;
+          for (const child of batch) {
+            await readEntryNode(child, nextPrefix);
+          }
+        }
       }
     }
 
-    await loadLibraryMeta();
-
-    if (importedCount === 1 && autoOpenSingle && lastKey) {
-      showToast('已导入并打开');
-      await openBookByKey(lastKey);
-    } else if (importedCount > 0) {
-      showToast('已导入 ' + importedCount + ' 本 EPUB 到本地书架');
-    } else if (lastError) {
-      showToast(lastError, 5500);
+    for (const entry of entries) {
+      await readEntryNode(entry, '');
     }
+
+    return {
+      files: collected,
+      hasDirectory,
+      folderName: firstDirName || '拖入文件夹',
+    };
   }
 
-  async function handleFileList(fileList) {
-    const files = Array.from(fileList || []).filter((f) => f && /\.epub$/i.test(f.name) || f.type === 'application/epub+zip');
-    if (!files.length) {
-      showToast('请选择有效的 .epub 电子书文件');
-      return;
-    }
-    const entries = [];
-    for (const file of files) {
-      const buffer = await file.arrayBuffer();
-      entries.push({ name: file.name, buffer });
-    }
-    await importEpubBuffers(entries, { autoOpenSingle: entries.length === 1 });
-  }
-
-  // ==================== 6. JUMP MODAL (PICK CHAPTER OR IMPORTANT SPOT FROM SHELF) ====================
-  function openJumpModal(bookKey, defaultTab = 'chapters') {
+  // ==================== 7. JUMP MODAL (ON-DEMAND TOC LOAD FROM SHELF) ====================
+  async function openJumpModal(bookKey, defaultTab = 'chapters') {
     const meta = state.books.find((b) => b.key === bookKey);
     if (!meta) return;
     state.jumpBookKey = bookKey;
@@ -1019,9 +1408,32 @@
     els.jumpModalSub.textContent = getBookSpotLabel(meta) + ' · 进度 ' + getBookPercent(meta) + '%';
     els.jumpBmCount.textContent = String((meta.bookmarks || []).length);
     els.btnJumpResume.textContent = meta.progress ? '从上次进度继续' : '从头开始阅读';
-    renderJumpModalLists(meta);
+
+    els.jumpChaptersList.innerHTML = '<div class="bm-empty">正在读取目录…</div>';
+    renderJumpBookmarks(meta);
     switchJumpTab(defaultTab);
     els.jumpModal.hidden = false;
+
+    // Load TOC on demand from lightweight TOC_STORE (fallback to legacy meta or EPUB header)
+    let tocRec = await idbGet(TOC_STORE, bookKey).catch(() => null);
+    if (!tocRec) {
+      const fullMeta = await idbGet(META_STORE, bookKey).catch(() => null);
+      if (fullMeta && (fullMeta.toc || fullMeta.chapters)) {
+        tocRec = { key: bookKey, chapters: fullMeta.chapters || [], toc: fullMeta.toc || [] };
+      } else {
+        const fileRec = await idbGet(FILES_STORE, bookKey).catch(() => null);
+        const blob = fileRec && (fileRec.blob || (fileRec.bytes ? new Blob([fileRec.bytes]) : null));
+        if (blob) {
+          try {
+            const parsed = await parseEpubStructure(blob, meta.fileName || meta.title, { extractCover: false });
+            tocRec = { key: bookKey, chapters: parsed.chapters, toc: parsed.toc };
+          } catch {}
+        }
+      }
+    }
+
+    if (state.jumpBookKey !== bookKey) return;
+    renderJumpChapters(meta, tocRec);
   }
 
   function closeJumpModal() {
@@ -1038,20 +1450,19 @@
     els.jumpBookmarksList.hidden = isCh;
   }
 
-  function renderJumpModalLists(meta) {
+  function renderJumpChapters(meta, tocRec) {
     const currentChIdx = meta.progress ? meta.progress.chapterIndex : -1;
-
-    // Chapters / TOC
     els.jumpChaptersList.innerHTML = '';
     const tocList =
-      Array.isArray(meta.toc) && meta.toc.length
-        ? meta.toc
-        : (meta.chapters || []).map((c, idx) => ({
+      tocRec && Array.isArray(tocRec.toc) && tocRec.toc.length
+        ? tocRec.toc
+        : ((tocRec && tocRec.chapters) || []).map((c, idx) => ({
             label: c.title,
             chapterIndex: idx,
             fragment: '',
             depth: 0,
           }));
+    const frag = document.createDocumentFragment();
     for (const item of tocList) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1068,16 +1479,19 @@
           scrollTop: 0,
         });
       });
-      els.jumpChaptersList.appendChild(btn);
+      frag.appendChild(btn);
     }
+    els.jumpChaptersList.appendChild(frag);
+  }
 
-    // Bookmarks / Important Spots
+  function renderJumpBookmarks(meta) {
     els.jumpBookmarksList.innerHTML = '';
     const bms = Array.isArray(meta.bookmarks) ? meta.bookmarks : [];
     if (!bms.length) {
       const empty = document.createElement('div');
       empty.className = 'bm-empty';
-      empty.textContent = '这本书还没有标记「重要位置」。阅读时点右上角「★ 标记位置」即可收藏任意段落或划选句。';
+      empty.textContent =
+        '这本书还没有标记「重要位置」。阅读时点右上角「★ 标记位置」即可收藏任意段落或划选句。';
       els.jumpBookmarksList.appendChild(empty);
       return;
     }
@@ -1097,7 +1511,7 @@
             meta.bookmarks = meta.bookmarks.filter((x) => x.id !== bm.id);
             await idbPutMeta(meta);
             els.jumpBmCount.textContent = String(meta.bookmarks.length);
-            renderJumpModalLists(meta);
+            renderJumpBookmarks(meta);
             renderShelf();
             showToast('已移除该重要位置');
           },
@@ -1116,7 +1530,9 @@
 
     const note = document.createElement('div');
     note.className = 'bm-item-note';
-    note.textContent = bm.note ? '★ ' + bm.note : '★ ' + (bm.chapterTitle || '第 ' + (bm.chapterIndex + 1) + ' 章');
+    note.textContent = bm.note
+      ? '★ ' + bm.note
+      : '★ ' + (bm.chapterTitle || '第 ' + (bm.chapterIndex + 1) + ' 章');
 
     const del = document.createElement('button');
     del.type = 'button';
@@ -1149,7 +1565,7 @@
     return item;
   }
 
-  // ==================== 7. READER LIFECYCLE & NAVIGATION ====================
+  // ==================== 8. READER LIFECYCLE (LAZY CHAPTER DECODE) ====================
   function switchView(view) {
     state.view = view;
     document.body.dataset.view = view;
@@ -1160,33 +1576,37 @@
     }
   }
 
-  function revokeActiveUrls() {
-    state.objectUrls.forEach((u) => {
+  function revokeChapterUrls() {
+    state.chapterObjectUrls.forEach((u) => {
       try {
         URL.revokeObjectURL(u);
       } catch {}
     });
-    state.objectUrls = [];
+    state.chapterObjectUrls = [];
   }
 
   async function openBookByKey(bookKey, jumpTarget) {
     try {
-      const [meta, fileRec] = await Promise.all([
+      const [rawMeta, fileRec] = await Promise.all([
         idbGet(META_STORE, bookKey),
         idbGet(FILES_STORE, bookKey),
       ]);
-      if (!meta || !fileRec || !fileRec.bytes) {
+      const blob =
+        fileRec && (fileRec.blob || (fileRec.bytes ? new Blob([fileRec.bytes], { type: 'application/epub+zip' }) : null));
+      if (!rawMeta || !blob) {
         showToast('未找到该书本地文件，请重新导入');
         return;
       }
+
+      const meta = stripLegacyHeavyMeta(rawMeta);
       showToast('正在打开《' + meta.title + '》…', 4000);
-      const parsed = await parseEpub(fileRec.bytes, meta.fileName || meta.title, {
-        extractImages: true,
+
+      // Parse ONLY ZIP directory + OPF + TOC (milliseconds, minimal memory)
+      const parsed = await parseEpubStructure(blob, meta.fileName || meta.title, {
         extractCover: false,
       });
 
-      revokeActiveUrls();
-      state.objectUrls = parsed.objectUrls;
+      revokeChapterUrls();
 
       const mergedProgress = pickNewerProgress(meta.progress, readLocalProgress(bookKey));
       meta.progress = mergedProgress;
@@ -1198,6 +1618,8 @@
         author: parsed.author,
         chapters: parsed.chapters,
         toc: parsed.toc,
+        imageMap: parsed.imageMap,
+        zip: parsed.zip,
       };
       state.activeMeta = meta;
 
@@ -1234,7 +1656,7 @@
         };
       }
 
-      renderChapter(startChapter, restore);
+      await renderChapter(startChapter, restore);
       els.toast.hidden = true;
     } catch (err) {
       showToast('打开失败：' + (err && err.message ? err.message : '未知错误'), 5000);
@@ -1246,8 +1668,10 @@
       captureAnchor();
       saveProgressNow();
     }
+    state.chapterRenderSeq += 1;
     setTocOpen(false);
-    revokeActiveUrls();
+    revokeChapterUrls();
+    els.content.innerHTML = '';
     state.activeBook = null;
     state.activeMeta = null;
     switchView('shelf');
@@ -1257,6 +1681,7 @@
   function renderReaderToc() {
     els.tocList.innerHTML = '';
     if (!state.activeBook) return;
+    const frag = document.createDocumentFragment();
     for (const item of state.activeBook.toc) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1268,8 +1693,9 @@
         renderChapter(item.chapterIndex, item.fragment ? { fragment: item.fragment } : null);
         if (els.workspace.classList.contains('overlay-toc')) setTocOpen(false);
       });
-      els.tocList.appendChild(btn);
+      frag.appendChild(btn);
     }
+    els.tocList.appendChild(frag);
   }
 
   function renderReaderBookmarks() {
@@ -1279,7 +1705,8 @@
     if (!bms.length) {
       const empty = document.createElement('div');
       empty.className = 'bm-empty';
-      empty.textContent = '暂无重要位置。\n点击上方按钮或顶栏「★ 标记位置」，可记录当前阅读行或选中的句子。';
+      empty.textContent =
+        '暂无重要位置。\n点击上方按钮或顶栏「★ 标记位置」，可记录当前阅读行或选中的句子。';
       els.bookmarkList.appendChild(empty);
       return;
     }
@@ -1304,23 +1731,36 @@
     }
   }
 
-  function renderChapter(index, restore) {
+  async function renderChapter(index, restore) {
     if (!state.activeBook) return;
-    const chapters = state.activeBook.chapters;
-    state.chapterIndex = Math.max(0, Math.min(chapters.length - 1, index));
-    const ch = chapters[state.chapterIndex];
-    els.content.innerHTML = ch.html;
+    const book = state.activeBook;
+    const chapters = book.chapters;
+    const clampedIdx = Math.max(0, Math.min(chapters.length - 1, index));
+    const seq = ++state.chapterRenderSeq;
+
+    const { html, heading, objectUrls } = await loadAndSanitizeChapter(book, clampedIdx);
+    if (seq !== state.chapterRenderSeq || state.activeBook !== book) {
+      objectUrls.forEach((u) => URL.revokeObjectURL(u));
+      return;
+    }
+
+    // Release previous chapter image blobs immediately on turn
+    revokeChapterUrls();
+    state.chapterObjectUrls = objectUrls;
+    state.chapterIndex = clampedIdx;
+
+    els.content.innerHTML = html;
     els.viewport.scrollTop = 0;
 
-    els.chapterCounter.textContent = (state.chapterIndex + 1) + ' / ' + chapters.length;
-    els.chapterFooterMeta.textContent = ch.title;
-    els.btnPrev.disabled = state.chapterIndex <= 0;
-    els.btnFooterPrev.disabled = state.chapterIndex <= 0;
-    els.btnNext.disabled = state.chapterIndex >= chapters.length - 1;
-    els.btnFooterNext.disabled = state.chapterIndex >= chapters.length - 1;
+    els.chapterCounter.textContent = (clampedIdx + 1) + ' / ' + chapters.length;
+    els.chapterFooterMeta.textContent = heading || chapters[clampedIdx].title;
+    els.btnPrev.disabled = clampedIdx <= 0;
+    els.btnFooterPrev.disabled = clampedIdx <= 0;
+    els.btnNext.disabled = clampedIdx >= chapters.length - 1;
+    els.btnFooterNext.disabled = clampedIdx >= chapters.length - 1;
 
     Array.from(els.tocList.children).forEach((el) => {
-      el.classList.toggle('active', Number(el.dataset.chapterIndex) === state.chapterIndex);
+      el.classList.toggle('active', Number(el.dataset.chapterIndex) === clampedIdx);
     });
 
     if (restore && (restore.fragment || restore.anchor || restore.scrollTop)) {
@@ -1397,12 +1837,11 @@
     }
   });
 
-  // ==================== 8. IMPORTANT POSITIONS (BOOKMARKS) ====================
+  // ==================== 9. IMPORTANT POSITIONS (BOOKMARKS) ====================
   function buildCurrentSpotDraft() {
     if (!state.activeBook) return null;
     const ch = state.activeBook.chapters[state.chapterIndex];
 
-    // If the user has highlighted text, capture that exact sentence & its block anchor
     const sel = window.getSelection();
     const selectedStr = sel ? cleanText(sel.toString(), 110) : '';
     let anchor = state.anchor ? { ...state.anchor } : null;
@@ -1473,7 +1912,7 @@
     showToast('已标记为重要位置（书架可直接从此开始）');
   });
 
-  // ==================== 9. RESPONSIVE REFLOW + ANCHOR LOCK + PROGRESS ====================
+  // ==================== 10. RESPONSIVE REFLOW + ANCHOR LOCK + PROGRESS ====================
   let lastScrollTop = 0;
   let autoHideLockedUntil = 0;
   function setToolbarAutoHidden(hidden) {
@@ -1652,6 +2091,19 @@
     { passive: true },
   );
 
+  // Auto-load next batch of shelf cards when scrolling near bottom of shelf
+  els.shelfMain.addEventListener(
+    'scroll',
+    () => {
+      if (state.view !== 'shelf') return;
+      const el = els.shelfMain;
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 280) {
+        appendNextShelfBatch();
+      }
+    },
+    { passive: true },
+  );
+
   window.addEventListener('pagehide', saveProgressNow);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') saveProgressNow();
@@ -1667,17 +2119,62 @@
   });
   ro.observe(els.workspace);
 
-  // ==================== 10. UI EVENT WIRING ====================
+  // ==================== 11. UI EVENT WIRING ====================
   els.fileInput.addEventListener('change', (e) => {
-    handleFileList(e.target.files);
+    handleIncomingFiles(e.target.files, { forcePicker: false, sourceLabel: '所选文件' });
     e.target.value = '';
   });
 
+  els.folderInput.addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    const firstRel = files[0] && files[0].webkitRelativePath;
+    const folderName = firstRel ? firstRel.split('/')[0] : '所选文件夹';
+    handleIncomingFiles(files, { forcePicker: true, sourceLabel: folderName });
+    e.target.value = '';
+  });
+
+  els.btnLoadMore.addEventListener('click', appendNextShelfBatch);
+
   els.shelfSearch.addEventListener('input', (e) => {
     state.searchQuery = e.target.value || '';
+    state.shelfVisibleCount = SHELF_BATCH_SIZE;
     renderShelf();
   });
 
+  // Batch modal controls
+  els.btnBatchClose.addEventListener('click', closeBatchModal);
+  els.btnBatchCancel.addEventListener('click', closeBatchModal);
+  els.batchModal.addEventListener('click', (e) => {
+    if (e.target === els.batchModal && !state.batchRunning) closeBatchModal();
+  });
+  els.batchFilter.addEventListener('input', (e) => {
+    state.batchFilter = e.target.value || '';
+    renderBatchList();
+  });
+  els.btnBatchAll.addEventListener('click', () => {
+    const q = state.batchFilter.trim().toLowerCase();
+    for (const it of state.batchItems) {
+      if (q && !it.name.toLowerCase().includes(q) && !it.relPath.toLowerCase().includes(q)) continue;
+      if (!it.exists) it.selected = true;
+    }
+    renderBatchList();
+  });
+  els.btnBatchNone.addEventListener('click', () => {
+    const q = state.batchFilter.trim().toLowerCase();
+    for (const it of state.batchItems) {
+      if (q && !it.name.toLowerCase().includes(q) && !it.relPath.toLowerCase().includes(q)) continue;
+      it.selected = false;
+    }
+    renderBatchList();
+  });
+  els.btnBatchStart.addEventListener('click', runBatchStreamingImport);
+  els.btnBatchAbort.addEventListener('click', () => {
+    state.batchAborted = true;
+    els.btnBatchAbort.disabled = true;
+    els.btnBatchAbort.textContent = '正在停止…';
+  });
+
+  // Reader controls
   els.btnBackShelf.addEventListener('click', () => closeReaderToShelf(true));
   els.btnToc.addEventListener('click', () => setTocOpen(!state.tocOpen));
   els.btnTocClose.addEventListener('click', () => setTocOpen(false));
@@ -1727,10 +2224,18 @@
     if (e.key === 'Escape') {
       if (!els.bmModal.hidden) return closeBookmarkModal();
       if (!els.jumpModal.hidden) return closeJumpModal();
+      if (!els.batchModal.hidden && !state.batchRunning) return closeBatchModal();
       if (state.tocOpen) return setTocOpen(false);
       return;
     }
-    if (state.view !== 'reader' || !els.bmModal.hidden || !els.jumpModal.hidden) return;
+    if (
+      state.view !== 'reader' ||
+      !els.bmModal.hidden ||
+      !els.jumpModal.hidden ||
+      !els.batchModal.hidden
+    ) {
+      return;
+    }
     const t = e.target;
     if (
       t &&
@@ -1751,7 +2256,7 @@
     }
   });
 
-  // Global Drag & Drop EPUB import (works on both shelf & reader)
+  // Global Drag & Drop (supports single EPUB, multi-EPUB, and whole nested folders!)
   let dragDepth = 0;
   window.addEventListener('dragenter', (e) => {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
@@ -1769,16 +2274,21 @@
     dragDepth = Math.max(0, dragDepth - 1);
     if (dragDepth === 0) els.dropOverlay.hidden = true;
   });
-  window.addEventListener('drop', (e) => {
+  window.addEventListener('drop', async (e) => {
     e.preventDefault();
     dragDepth = 0;
     els.dropOverlay.hidden = true;
-    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-      handleFileList(e.dataTransfer.files);
+    if (!e.dataTransfer) return;
+    const { files, hasDirectory, folderName } = await collectDroppedFiles(e.dataTransfer);
+    if (files.length) {
+      handleIncomingFiles(files, {
+        forcePicker: hasDirectory || files.length > 1,
+        sourceLabel: folderName,
+      });
     }
   });
 
-  // ==================== 11. CHROME EXTENSION BRIDGE ====================
+  // ==================== 12. CHROME EXTENSION BRIDGE ====================
   function base64ToUint8Array(b64) {
     const bin = atob(b64);
     const len = bin.length;
@@ -1787,7 +2297,7 @@
     return out;
   }
 
-  window.addEventListener('message', (event) => {
+  window.addEventListener('message', async (event) => {
     if (event.source !== window) return;
     const msg = event.data;
     if (!msg || msg.channel !== EXT_CHANNEL || msg.from !== 'ext') return;
@@ -1796,30 +2306,30 @@
       state.transfers.set(msg.transferId, {
         fileName: msg.fileName || 'Book.epub',
         chunks: new Array(msg.totalChunks || 0),
-        totalBytes: 0,
       });
       showToast('正在从插件导入 ' + (msg.fileName || 'EPUB') + ' …', 12000);
     } else if (msg.type === 'EXT_IMPORT_CHUNK') {
       const tx = state.transfers.get(msg.transferId);
       if (!tx) return;
-      const bytes = base64ToUint8Array(msg.dataBase64 || '');
-      tx.chunks[msg.index] = bytes;
-      tx.totalBytes += bytes.byteLength;
+      tx.chunks[msg.index] = base64ToUint8Array(msg.dataBase64 || '');
     } else if (msg.type === 'EXT_IMPORT_END') {
       const tx = state.transfers.get(msg.transferId);
       state.transfers.delete(msg.transferId);
       if (!tx) return;
-      const merged = new Uint8Array(tx.totalBytes);
-      let off = 0;
-      for (const c of tx.chunks) {
-        if (!c) continue;
-        merged.set(c, off);
-        off += c.byteLength;
-      }
       if (location.hash === '#ext-importing') {
         history.replaceState(null, '', location.pathname + location.search);
       }
-      importEpubBuffers([{ name: tx.fileName, buffer: merged.buffer }], { autoOpenSingle: true });
+      // Build Blob directly from chunks without allocating an extra merged Uint8Array copy!
+      const blob = new Blob(tx.chunks.filter(Boolean), { type: 'application/epub+zip' });
+      tx.chunks = null;
+      try {
+        const res = await importSingleBlob(blob, tx.fileName);
+        await loadLibraryMeta();
+        showToast('已导入《' + res.title + '》');
+        await openBookByKey(res.key);
+      } catch (err) {
+        showToast((tx.fileName || '文件') + '：' + (err && err.message ? err.message : '解析失败'), 5500);
+      }
     } else if (msg.type === 'EXT_IMPORT_ERROR') {
       if (location.hash === '#ext-importing') {
         history.replaceState(null, '', location.pathname + location.search);
@@ -1828,8 +2338,13 @@
     }
   });
 
-  // ==================== 12. BOOT & OFFLINE PWA SERVICE WORKER ====================
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  // ==================== 13. BOOT & OFFLINE PWA SERVICE WORKER ====================
+  if (
+    'serviceWorker' in navigator &&
+    (location.protocol === 'https:' ||
+      location.hostname === 'localhost' ||
+      location.hostname === '127.0.0.1')
+  ) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
