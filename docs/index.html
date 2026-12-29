@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>InkLeaf · EPUB 书架与深色阅读器</title>
+    <title>InkLeaf Reader · EPUB 书架与深色阅读器</title>
     <meta
       name="description"
       content="纯本地 EPUB 书架与深色阅读器，原生 DOM 渲染，完美兼容 Chrome 右侧 Ask Gemini 划词与截图问答。"
@@ -35,8 +35,9 @@
       <header class="shelf-header">
         <div class="shelf-brand">
           <img src="./icon.svg" alt="" class="brand-icon" width="24" height="24" />
-          <span class="brand-name">InkLeaf</span>
+          <span class="brand-name">InkLeaf Reader</span>
           <span id="shelf-count-pill" class="count-pill">0 本书</span>
+          <button id="btn-pro-badge" class="pro-pill" type="button" hidden>升级 Pro</button>
         </div>
 
         <div class="shelf-actions">
@@ -56,9 +57,14 @@
           >
             深色
           </button>
-          <label class="secondary-btn compact-btn" for="folder-input" title="扫描整个文件夹（含子目录）批量挑选导入 EPUB">
+          <button
+            id="btn-folder-trigger"
+            class="secondary-btn compact-btn"
+            type="button"
+            title="扫描整个文件夹（含子目录）批量挑选导入 EPUB"
+          >
             导入文件夹
-          </label>
+          </button>
           <label class="primary-btn" for="file-input">+ 导入文件</label>
         </div>
       </header>
@@ -97,7 +103,7 @@
               支持直接导入整个书库文件夹，或拖入任意 <code>.epub</code> 文件 / 文件夹。正文以原生网页 DOM 渲染，打开 Chrome 右侧 <strong>Gemini</strong> 即可直接划词提问或截图框选，无需启动本地服务。
             </p>
             <div class="empty-actions">
-              <label class="accent-btn large" for="folder-input">导入整个文件夹</label>
+              <button id="btn-empty-folder" class="accent-btn large" type="button">导入整个文件夹</button>
               <label class="secondary-btn large" for="file-input">选择 .epub 文件</label>
             </div>
             <p class="empty-note">流式按需解析，一次导入上百本也能保持低内存占用；所有数据均保留在浏览器本地，绝不上传。</p>
@@ -342,6 +348,64 @@
             <button class="accent-btn" type="submit">保存位置</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: PRO LIFETIME LICENSE (GUMROAD) ==================== -->
+    <div id="pro-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="pro-modal-title">
+      <div class="modal-box compact-modal">
+        <div class="modal-head">
+          <div class="modal-title-wrap">
+            <h2 id="pro-modal-title" class="modal-title">InkLeaf Reader Pro</h2>
+            <p id="pro-modal-reason" class="modal-sub">一次性买断，永久解锁完整书库能力</p>
+          </div>
+          <button id="btn-pro-close" class="icon-btn" type="button" aria-label="关闭">✕</button>
+        </div>
+
+        <div class="pro-body">
+          <div class="pro-price-card">
+            <div>
+              <div class="pro-price-eyebrow">早鸟一次性买断 · 无订阅</div>
+              <div id="pro-price-value" class="pro-price-value">$4.99</div>
+            </div>
+            <a
+              id="btn-pro-buy"
+              class="accent-btn"
+              href="#"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              前往 Gumroad 买断
+            </a>
+          </div>
+
+          <ul class="pro-perks">
+            <li><strong>无限本地书架</strong>（免费版可存 2 本书）</li>
+            <li><strong>一键导入整个文件夹</strong>（递归扫描百本 EPUB，低内存流式入库）</li>
+            <li><strong>无限重要位置 / 书签</strong>（免费版每本书可标 3 处）</li>
+            <li>一次买断终身有效，后续新功能免费更新</li>
+          </ul>
+
+          <form id="pro-activate-form" class="pro-activate-form">
+            <label class="bm-input-label" for="pro-key-input">已购买？输入 Gumroad 邮件中的 License Key 激活：</label>
+            <div class="pro-key-row">
+              <input
+                id="pro-key-input"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="例如：XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX"
+              />
+              <button id="btn-pro-activate" class="primary-btn" type="submit">激活</button>
+            </div>
+            <p id="pro-status-msg" class="pro-status-msg" hidden></p>
+          </form>
+
+          <div id="pro-unlocked-box" class="pro-unlocked-box" hidden>
+            <div id="pro-unlocked-info" class="pro-unlocked-info">已激活 InkLeaf Reader Pro</div>
+            <button id="btn-pro-deactivate" class="danger-btn" type="button">解除此设备激活</button>
+          </div>
+        </div>
       </div>
     </div>
 

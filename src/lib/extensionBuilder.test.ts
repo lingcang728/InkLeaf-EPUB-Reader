@@ -7,16 +7,21 @@ import {
   generateChromeExtensionFiles,
 } from './extensionBuilder';
 
-test('generateChromeExtensionFiles outputs a valid zero-local-server MV3 bundle', () => {
+test('generateChromeExtensionFiles outputs a valid InkLeaf Reader v1.0.0 MV3 bundle', () => {
   const files = generateChromeExtensionFiles();
   const manifest = JSON.parse(files['manifest.json']);
 
   assert.equal(manifest.manifest_version, 3);
+  assert.equal(manifest.name, 'InkLeaf Reader');
+  assert.equal(manifest.short_name, 'InkLeaf');
+  assert.equal(manifest.version, '1.0.0');
   assert.equal(manifest.background.service_worker, 'background.js');
   assert.ok(manifest.host_permissions.includes('file:///*.epub'));
   assert.ok(manifest.host_permissions.includes(DEFAULT_READER_URL + '*'));
+  assert.ok(manifest.host_permissions.includes('https://api.gumroad.com/*'));
   assert.equal(manifest.content_scripts[0].js[0], 'bridge.js');
   assert.ok(files['background.js'].includes(DEFAULT_READER_URL));
+  assert.ok(files['background.js'].includes('api.gumroad.com/v2/licenses/verify'));
   assert.ok(!files['background.js'].includes('chrome.runtime.getURL'));
   assert.ok(files['icons/icon128.png'].byteLength > 100);
 });

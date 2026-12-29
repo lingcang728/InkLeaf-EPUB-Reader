@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "InkLeaf EPUB 阅读器",
-  "version": "0.2.0",
-  "description": "零本地服务，一键打开 InkLeaf EPUB 书架与深色阅读器，原生网页渲染完美配合 Chrome 右侧 Ask Gemini 划词与截图问答。",
+  "name": "InkLeaf Reader",
+  "short_name": "InkLeaf",
+  "version": "1.0.0",
+  "description": "Local-first dark EPUB bookshelf & reader in Chrome. Native DOM rendering works seamlessly with Ask Gemini text selection and screenshots.",
   "permissions": [
     "tabs",
     "storage"
@@ -12,7 +13,8 @@
     "file:///*.EPUB",
     "http://*/*.epub",
     "https://*/*.epub",
-    "https://lingcang728.github.io/InkLeaf-EPUB-Reader/*"
+    "https://lingcang728.github.io/InkLeaf-EPUB-Reader/*",
+    "https://api.gumroad.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -34,7 +36,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "打开 InkLeaf EPUB 书架",
+    "default_title": "Open InkLeaf Reader",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

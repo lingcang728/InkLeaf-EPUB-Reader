@@ -1,11 +1,11 @@
 {
-  "name": "InkLeaf EPUB 书架与阅读器",
+  "name": "InkLeaf Reader",
   "short_name": "InkLeaf",
-  "description": "纯本地 EPUB 书架与深色阅读器，原生 DOM 渲染，完美配合 Chrome 右侧 Ask Gemini 划词与截图问答。",
+  "description": "Local-first dark EPUB bookshelf & reader with native DOM rendering for Chrome Ask Gemini.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#141518",
-  "theme_color": "#1b1c20",
+  "background_color": "#141516",
+  "theme_color": "#1b1c1e",
   "icons": [
     {
       "src": "./icon.svg",

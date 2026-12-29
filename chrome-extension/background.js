@@ -1,9 +1,12 @@
-// InkLeaf Chrome Extension (MV3) — Zero-Local-Server Launcher & Local EPUB Bridge
+// InkLeaf Reader Chrome Extension (MV3) — Launcher, Local EPUB Bridge & Gumroad License Verifier
 const READER_URL = "https://lingcang728.github.io/InkLeaf-EPUB-Reader/";
 const READER_MATCH = "https://lingcang728.github.io/InkLeaf-EPUB-Reader/*";
-const CHUNK_BYTES = 1536 * 1024; // 1.5 MiB raw per chunk (~2 MiB base64)
+const GUMROAD_VERIFY_URL = "https://api.gumroad.com/v2/licenses/verify";
+const LICENSE_STORAGE_KEY = "inkleaf_pro_license_v1";
+const REVERIFY_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+const CHUNK_BYTES = 1536 * 1024; // 1.5 MiB raw per chunk
 
-// tabId -> { fileName, promise, delivered }
+// tabId -> { sourceUrl, fileName, promise, delivered }
 const pendingTransfers = new Map();
 
 function extractFileName(url) {
@@ -44,6 +47,60 @@ chrome.action.onClicked.addListener(() => {
   });
 });
 
+// ==================== Gumroad License Verification ====================
+async function verifyGumroadLicense(productId, licenseKey, incrementUses) {
+  const cleanKey = String(licenseKey || '').trim();
+  if (!productId || !cleanKey) {
+    return { valid: false, message: '请输入有效的 Gumroad 激活码' };
+  }
+  try {
+    const res = await fetch(GUMROAD_VERIFY_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        product_id: String(productId).trim(),
+        license_key: cleanKey,
+        increment_uses_count: incrementUses ? 'true' : 'false',
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    const purchase = data && data.purchase ? data.purchase : {};
+    if (res.ok && data && data.success && !purchase.refunded && !purchase.disputed && !purchase.chargebacked) {
+      const record = {
+        unlocked: true,
+        productId: String(productId).trim(),
+        licenseKey: cleanKey,
+        email: purchase.email || '',
+        verifiedAt: Date.now(),
+      };
+      await chrome.storage.local.set({ [LICENSE_STORAGE_KEY]: record });
+      return { valid: true, record };
+    }
+    if (purchase.refunded || purchase.disputed || purchase.chargebacked) {
+      await chrome.storage.local.remove(LICENSE_STORAGE_KEY);
+      return { valid: false, message: '该订单已退款或失效' };
+    }
+    return { valid: false, message: data.message || '激活码无效，请核对 Gumroad 邮件中的 License Key' };
+  } catch {
+    return { valid: false, networkError: true, message: '无法连接 Gumroad 验证服务，请检查网络后重试' };
+  }
+}
+
+async function getStoredLicense(productId) {
+  const stored = await chrome.storage.local.get(LICENSE_STORAGE_KEY);
+  const rec = stored && stored[LICENSE_STORAGE_KEY];
+  if (!rec || !rec.unlocked) return { unlocked: false };
+  if (productId && rec.productId && rec.productId !== productId) {
+    return { unlocked: false };
+  }
+  // Silent background re-verification every 7 days (offline grace preserved on network failure)
+  if (productId && Date.now() - (rec.verifiedAt || 0) > REVERIFY_INTERVAL_MS) {
+    verifyGumroadLicense(productId, rec.licenseKey, false).catch(() => {});
+  }
+  return rec;
+}
+
+// ==================== Chunked Local EPUB Delivery ====================
 async function deliverPendingToTab(tabId) {
   const job = pendingTransfers.get(tabId);
   if (!job || job.delivered) return;
@@ -96,7 +153,7 @@ async function deliverPendingToTab(tabId) {
         port.disconnect();
       } catch {}
     }, 500);
-  } catch (err) {
+  } catch {
     pendingTransfers.delete(tabId);
     try {
       port.postMessage({
@@ -108,11 +165,34 @@ async function deliverPendingToTab(tabId) {
   }
 }
 
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (!msg || msg.type !== 'INKLEAF_PAGE_READY') return;
-  const tabId = sender && sender.tab ? sender.tab.id : null;
-  if (typeof tabId === 'number' && pendingTransfers.has(tabId)) {
-    deliverPendingToTab(tabId);
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || !msg.type) return;
+  if (msg.type === 'INKLEAF_PAGE_READY') {
+    const tabId = sender && sender.tab ? sender.tab.id : null;
+    if (typeof tabId === 'number' && pendingTransfers.has(tabId)) {
+      deliverPendingToTab(tabId);
+    }
+    sendResponse({ ok: true });
+    return;
+  }
+  if (msg.type === 'INKLEAF_GET_LICENSE') {
+    getStoredLicense(msg.productId || '')
+      .then((license) => sendResponse({ ok: true, license }))
+      .catch(() => sendResponse({ ok: true, license: { unlocked: false } }));
+    return true;
+  }
+  if (msg.type === 'INKLEAF_VERIFY_LICENSE') {
+    verifyGumroadLicense(msg.productId, msg.licenseKey, true)
+      .then((result) => sendResponse(result))
+      .catch(() => sendResponse({ valid: false, message: '激活验证失败，请重试' }));
+    return true;
+  }
+  if (msg.type === 'INKLEAF_CLEAR_LICENSE') {
+    chrome.storage.local
+      .remove(LICENSE_STORAGE_KEY)
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
   }
 });
 
@@ -146,7 +226,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
     .catch(() => ({
       ok: false,
       error: targetUrl.startsWith('file://')
-        ? '浏览器拦截了直接读取 file:// 文件：请直接将 .epub 拖入当前书架页导入（或在 chrome://extensions/ 为 InkLeaf 开启「允许访问文件网址」）。'
+        ? '浏览器拦截了直接读取 file:// 文件：请直接将 .epub 拖入当前书架页导入（或在 chrome://extensions/ 为 InkLeaf Reader 开启「允许访问文件网址」）。'
         : '无法直接下载该链接的 EPUB 文件，请先保存到本地后拖入当前书架页。',
     }));
 

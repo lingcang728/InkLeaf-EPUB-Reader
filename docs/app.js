@@ -13,6 +13,22 @@
   const EXT_CHANNEL = 'inkleaf-ext';
   const SHELF_BATCH_SIZE = 36;
   const COVER_MAX_WIDTH = 160;
+  const LOCAL_LICENSE_KEY = 'inkleaf-pro-license-v1';
+
+  // ==================== PRO & GUMROAD BILLING CONFIG ====================
+  // Fill in gumroadProductId & gumroadCheckoutUrl once your Gumroad product is created
+  // (remember to enable "Generate a unique license key per sale" on Gumroad).
+  // While gumroadProductId is empty, all Pro features stay unlocked.
+  const PRO_CONFIG = Object.assign(
+    {
+      priceLabel: '$4.99',
+      freeMaxBooks: 2,
+      freeMaxBookmarks: 3,
+      gumroadProductId: '',
+      gumroadCheckoutUrl: '',
+    },
+    window.__INKLEAF_PRO_CONFIG__ || {},
+  );
 
   const state = {
     view: 'shelf', // 'shelf' | 'reader'
@@ -41,7 +57,12 @@
     batchFilter: '',
     batchRunning: false,
     batchAborted: false,
-    // Extension chunk transfers
+    // Extension bridge & Pro license state
+    extConnected: false,
+    proUnlocked: false,
+    proEmail: '',
+    proLicenseKey: '',
+    pendingExtRequests: new Map(),
     transfers: new Map(),
   };
 
@@ -53,6 +74,9 @@
     // Shelf
     shelfMain: document.getElementById('shelf-main'),
     shelfCountPill: document.getElementById('shelf-count-pill'),
+    btnProBadge: document.getElementById('btn-pro-badge'),
+    btnFolderTrigger: document.getElementById('btn-folder-trigger'),
+    btnEmptyFolder: document.getElementById('btn-empty-folder'),
     shelfSearchWrap: document.getElementById('shelf-search-wrap'),
     shelfSearch: document.getElementById('shelf-search'),
     btnThemeShelf: document.getElementById('btn-theme-shelf'),
@@ -137,6 +161,19 @@
     bmForm: document.getElementById('bm-form'),
     bmQuotePreview: document.getElementById('bm-quote-preview'),
     bmNoteInput: document.getElementById('bm-note-input'),
+    // Pro modal
+    proModal: document.getElementById('pro-modal'),
+    proModalReason: document.getElementById('pro-modal-reason'),
+    btnProClose: document.getElementById('btn-pro-close'),
+    proPriceValue: document.getElementById('pro-price-value'),
+    btnProBuy: document.getElementById('btn-pro-buy'),
+    proActivateForm: document.getElementById('pro-activate-form'),
+    proKeyInput: document.getElementById('pro-key-input'),
+    btnProActivate: document.getElementById('btn-pro-activate'),
+    proStatusMsg: document.getElementById('pro-status-msg'),
+    proUnlockedBox: document.getElementById('pro-unlocked-box'),
+    proUnlockedInfo: document.getElementById('pro-unlocked-info'),
+    btnProDeactivate: document.getElementById('btn-pro-deactivate'),
     // Overlays
     dropOverlay: document.getElementById('drop-overlay'),
     toast: document.getElementById('toast'),
@@ -230,6 +267,175 @@
       container.appendChild(img);
     } else {
       container.appendChild(makeFallbackCover(title));
+    }
+  }
+
+  // ==================== 1b. PRO LICENSING (GUMROAD) ====================
+  function isBillingEnforced() {
+    return Boolean(PRO_CONFIG.gumroadProductId && PRO_CONFIG.gumroadProductId.trim());
+  }
+
+  function hasProAccess() {
+    return !isBillingEnforced() || state.proUnlocked;
+  }
+
+  function requestFromExtension(type, payload, timeoutMs = 8000) {
+    return new Promise((resolve) => {
+      if (!state.extConnected) return resolve(null);
+      const requestId = 'req-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+      const timer = setTimeout(() => {
+        state.pendingExtRequests.delete(requestId);
+        resolve(null);
+      }, timeoutMs);
+      state.pendingExtRequests.set(requestId, (data) => {
+        clearTimeout(timer);
+        resolve(data);
+      });
+      window.postMessage(
+        Object.assign({ channel: EXT_CHANNEL, from: 'page', type, requestId }, payload || {}),
+        '*',
+      );
+    });
+  }
+
+  function readLocalLicense() {
+    try {
+      const raw = localStorage.getItem(LOCAL_LICENSE_KEY);
+      if (!raw) return null;
+      const rec = JSON.parse(raw);
+      if (!rec || !rec.unlocked) return null;
+      if (PRO_CONFIG.gumroadProductId && rec.productId && rec.productId !== PRO_CONFIG.gumroadProductId) {
+        return null;
+      }
+      return rec;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeLocalLicense(rec) {
+    try {
+      if (rec) localStorage.setItem(LOCAL_LICENSE_KEY, JSON.stringify(rec));
+      else localStorage.removeItem(LOCAL_LICENSE_KEY);
+    } catch {}
+  }
+
+  function updateProUi() {
+    if (!isBillingEnforced()) {
+      els.btnProBadge.hidden = true;
+      return;
+    }
+    els.btnProBadge.hidden = false;
+    if (state.proUnlocked) {
+      els.btnProBadge.textContent = 'Pro 已激活';
+      els.btnProBadge.classList.add('unlocked');
+    } else {
+      els.btnProBadge.textContent = '升级 Pro ' + PRO_CONFIG.priceLabel;
+      els.btnProBadge.classList.remove('unlocked');
+    }
+  }
+
+  async function syncLicenseState() {
+    if (!isBillingEnforced()) {
+      updateProUi();
+      return;
+    }
+    let rec = null;
+    if (state.extConnected) {
+      const resp = await requestFromExtension('LICENSE_GET', {
+        productId: PRO_CONFIG.gumroadProductId,
+      });
+      if (resp && resp.license && resp.license.unlocked) rec = resp.license;
+    }
+    if (!rec) rec = readLocalLicense();
+    state.proUnlocked = Boolean(rec && rec.unlocked);
+    state.proEmail = (rec && rec.email) || '';
+    state.proLicenseKey = (rec && rec.licenseKey) || '';
+    updateProUi();
+  }
+
+  function openProModal(reasonText) {
+    els.proModalReason.textContent =
+      reasonText || '一次性买断，永久解锁无限本地书架与文件夹批量导入';
+    els.proPriceValue.textContent = PRO_CONFIG.priceLabel;
+    if (PRO_CONFIG.gumroadCheckoutUrl) {
+      els.btnProBuy.href = PRO_CONFIG.gumroadCheckoutUrl;
+      els.btnProBuy.hidden = false;
+    } else {
+      els.btnProBuy.hidden = true;
+    }
+    els.proStatusMsg.hidden = true;
+    els.proStatusMsg.classList.remove('ok');
+
+    if (state.proUnlocked) {
+      els.proActivateForm.hidden = true;
+      els.proUnlockedBox.hidden = false;
+      els.proUnlockedInfo.textContent = state.proEmail
+        ? '已激活 InkLeaf Reader Pro（' + state.proEmail + '）'
+        : '已激活 InkLeaf Reader Pro（永久买断）';
+    } else {
+      els.proActivateForm.hidden = false;
+      els.proUnlockedBox.hidden = true;
+      els.proKeyInput.value = '';
+    }
+    els.proModal.hidden = false;
+    if (!state.proUnlocked) {
+      requestAnimationFrame(() => els.proKeyInput.focus());
+    }
+  }
+
+  function closeProModal() {
+    els.proModal.hidden = true;
+  }
+
+  async function verifyLicenseKey(key) {
+    const cleanKey = String(key || '').trim();
+    if (!cleanKey) return { valid: false, message: '请输入 Gumroad 邮件中的 License Key' };
+
+    // Prefer extension background fetch (zero CORS issues)
+    if (state.extConnected) {
+      const resp = await requestFromExtension('LICENSE_VERIFY', {
+        productId: PRO_CONFIG.gumroadProductId,
+        licenseKey: cleanKey,
+      });
+      if (resp && resp.result) {
+        if (resp.result.valid && resp.result.record) {
+          writeLocalLicense(resp.result.record);
+        }
+        return resp.result;
+      }
+    }
+
+    // Direct fallback (works in web mode or mocked test environments)
+    try {
+      const res = await fetch('https://api.gumroad.com/v2/licenses/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          product_id: PRO_CONFIG.gumroadProductId,
+          license_key: cleanKey,
+          increment_uses_count: 'true',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      const purchase = data && data.purchase ? data.purchase : {};
+      if (res.ok && data && data.success && !purchase.refunded && !purchase.disputed && !purchase.chargebacked) {
+        const record = {
+          unlocked: true,
+          productId: PRO_CONFIG.gumroadProductId,
+          licenseKey: cleanKey,
+          email: purchase.email || '',
+          verifiedAt: Date.now(),
+        };
+        writeLocalLicense(record);
+        return { valid: true, record };
+      }
+      return { valid: false, message: data.message || '激活码无效或已退款，请检查后重试' };
+    } catch {
+      return {
+        valid: false,
+        message: '请在已安装 InkLeaf Reader Chrome 插件的标签页中完成激活验证',
+      };
     }
   }
 
@@ -986,13 +1192,13 @@
       els.recentBanner.hidden = true;
       els.shelfGridSection.hidden = true;
       els.shelfEmpty.hidden = false;
-      document.title = 'InkLeaf · EPUB 书架';
+      document.title = 'InkLeaf Reader · EPUB 书架';
       return;
     }
 
     els.shelfEmpty.hidden = true;
     els.shelfGridSection.hidden = false;
-    document.title = 'InkLeaf · 我的书架 (' + count + ')';
+    document.title = 'InkLeaf Reader · 我的书架 (' + count + ')';
 
     // Recent banner
     const recent = state.books[0];
@@ -1121,10 +1327,24 @@
       navigator.storage.persist().catch(() => {});
     }
 
-    // Single direct file import -> stream immediately and open
+    // Single direct file import -> check Free book limit before persisting a new book
     if (epubs.length === 1 && !forcePicker) {
       const f = epubs[0];
       try {
+        if (!hasProAccess() && state.books.length >= PRO_CONFIG.freeMaxBooks) {
+          const candidateKey = await computeBlobKey(f);
+          const alreadyInShelf = state.books.some((b) => b.key === candidateKey);
+          if (!alreadyInShelf) {
+            openProModal(
+              '免费版书架最多保存 ' +
+                PRO_CONFIG.freeMaxBooks +
+                ' 本书（当前已有 ' +
+                state.books.length +
+                ' 本）。可删除旧书腾出空间，或一次性买断 Pro 解锁无限书架。',
+            );
+            return;
+          }
+        }
         showToast('正在解析 ' + f.name + ' …', 8000);
         const res = await importSingleBlob(f, f.name);
         await loadLibraryMeta();
@@ -1133,6 +1353,12 @@
       } catch (err) {
         showToast((f.name || '文件') + '：' + (err && err.message ? err.message : '解析失败'), 5500);
       }
+      return;
+    }
+
+    // Folder or multi-file batch -> Pro feature when billing is enabled
+    if (!hasProAccess()) {
+      openProModal('一键导入整个文件夹与批量导入为 Pro 买断功能（早鸟 ' + PRO_CONFIG.priceLabel + ' 永久解锁）。');
       return;
     }
 
@@ -1875,6 +2101,21 @@
   }
 
   function openBookmarkModal() {
+    if (
+      !hasProAccess() &&
+      state.activeMeta &&
+      Array.isArray(state.activeMeta.bookmarks) &&
+      state.activeMeta.bookmarks.length >= PRO_CONFIG.freeMaxBookmarks
+    ) {
+      openProModal(
+        '免费版每本书最多标记 ' +
+          PRO_CONFIG.freeMaxBookmarks +
+          ' 处重要位置。升级 Pro（' +
+          PRO_CONFIG.priceLabel +
+          ' 一次性买断）即可无限标记。',
+      );
+      return;
+    }
     const draft = buildCurrentSpotDraft();
     if (!draft) return;
     state.pendingBookmarkDraft = draft;
@@ -2120,6 +2361,69 @@
   ro.observe(els.workspace);
 
   // ==================== 11. UI EVENT WIRING ====================
+  function triggerFolderPicker() {
+    if (!hasProAccess()) {
+      openProModal('一键导入整个文件夹为 Pro 买断功能（早鸟 ' + PRO_CONFIG.priceLabel + ' 永久解锁）。');
+      return;
+    }
+    els.folderInput.click();
+  }
+
+  els.btnFolderTrigger.addEventListener('click', triggerFolderPicker);
+  els.btnEmptyFolder.addEventListener('click', triggerFolderPicker);
+  els.btnProBadge.addEventListener('click', () => openProModal());
+  els.btnProClose.addEventListener('click', closeProModal);
+  els.proModal.addEventListener('click', (e) => {
+    if (e.target === els.proModal) closeProModal();
+  });
+
+  els.proActivateForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const key = els.proKeyInput.value.trim();
+    if (!key) return;
+    els.btnProActivate.disabled = true;
+    els.btnProActivate.textContent = '验证中…';
+    els.proStatusMsg.hidden = true;
+    els.proStatusMsg.classList.remove('ok');
+
+    const result = await verifyLicenseKey(key);
+    els.btnProActivate.disabled = false;
+    els.btnProActivate.textContent = '激活';
+
+    if (result && result.valid) {
+      state.proUnlocked = true;
+      state.proEmail = (result.record && result.record.email) || '';
+      state.proLicenseKey = key;
+      updateProUi();
+      els.proStatusMsg.textContent = '激活成功！已永久解锁 InkLeaf Reader Pro。';
+      els.proStatusMsg.classList.add('ok');
+      els.proStatusMsg.hidden = false;
+      setTimeout(() => {
+        closeProModal();
+        showToast('已解锁 InkLeaf Reader Pro，畅享无限书架与文件夹导入');
+      }, 650);
+    } else {
+      els.proStatusMsg.textContent = (result && result.message) || '激活失败，请核对 License Key';
+      els.proStatusMsg.hidden = false;
+    }
+  });
+
+  els.btnProDeactivate.addEventListener('click', async () => {
+    if (!window.confirm('确定解除当前浏览器的 Pro 激活状态吗？（随时可用原 License Key 重新激活）')) {
+      return;
+    }
+    if (state.extConnected) {
+      await requestFromExtension('LICENSE_CLEAR');
+    }
+    writeLocalLicense(null);
+    state.proUnlocked = false;
+    state.proEmail = '';
+    state.proLicenseKey = '';
+    updateProUi();
+    closeProModal();
+    showToast('已解除本机 Pro 激活');
+  });
+
   els.fileInput.addEventListener('change', (e) => {
     handleIncomingFiles(e.target.files, { forcePicker: false, sourceLabel: '所选文件' });
     e.target.value = '';
@@ -2222,6 +2526,7 @@
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (!els.proModal.hidden) return closeProModal();
       if (!els.bmModal.hidden) return closeBookmarkModal();
       if (!els.jumpModal.hidden) return closeJumpModal();
       if (!els.batchModal.hidden && !state.batchRunning) return closeBatchModal();
@@ -2230,6 +2535,7 @@
     }
     if (
       state.view !== 'reader' ||
+      !els.proModal.hidden ||
       !els.bmModal.hidden ||
       !els.jumpModal.hidden ||
       !els.batchModal.hidden
@@ -2302,6 +2608,19 @@
     const msg = event.data;
     if (!msg || msg.channel !== EXT_CHANNEL || msg.from !== 'ext') return;
 
+    if (msg.type === 'EXT_READY') {
+      state.extConnected = true;
+      syncLicenseState();
+      return;
+    }
+
+    if (msg.requestId && state.pendingExtRequests.has(msg.requestId)) {
+      const resolve = state.pendingExtRequests.get(msg.requestId);
+      state.pendingExtRequests.delete(msg.requestId);
+      resolve(msg);
+      return;
+    }
+
     if (msg.type === 'EXT_IMPORT_START') {
       state.transfers.set(msg.transferId, {
         fileName: msg.fileName || 'Book.epub',
@@ -2349,6 +2668,7 @@
   }
 
   loadLibraryMeta().then(() => {
+    syncLicenseState();
     window.postMessage({ channel: EXT_CHANNEL, from: 'page', type: 'PAGE_READY' }, '*');
     if (location.hash === '#ext-importing') {
       showToast('正在从插件接收 EPUB 文件…', 8000);

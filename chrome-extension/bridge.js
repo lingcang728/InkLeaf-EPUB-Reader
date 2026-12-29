@@ -1,4 +1,4 @@
-// Content script bridge between InkLeaf extension background worker and hosted HTTPS reader
+// Content script bridge between InkLeaf Reader extension and hosted HTTPS reader
 (() => {
   'use strict';
   const EXT_CHANNEL = 'inkleaf-ext';
@@ -18,12 +18,61 @@
     if (event.source !== window) return;
     const msg = event.data;
     if (!msg || msg.channel !== EXT_CHANNEL || msg.from !== 'page') return;
+
     if (msg.type === 'PAGE_READY') {
       pageReady = true;
+      forwardToPage({ type: 'EXT_READY' });
       while (queue.length) {
         window.postMessage(queue.shift(), '*');
       }
       chrome.runtime.sendMessage({ type: 'INKLEAF_PAGE_READY' }).catch(() => {});
+    } else if (msg.type === 'LICENSE_GET') {
+      chrome.runtime
+        .sendMessage({ type: 'INKLEAF_GET_LICENSE', productId: msg.productId || '' })
+        .then((res) => {
+          forwardToPage({
+            type: 'LICENSE_GET_RESULT',
+            requestId: msg.requestId,
+            license: (res && res.license) || { unlocked: false },
+          });
+        })
+        .catch(() => {
+          forwardToPage({
+            type: 'LICENSE_GET_RESULT',
+            requestId: msg.requestId,
+            license: { unlocked: false },
+          });
+        });
+    } else if (msg.type === 'LICENSE_VERIFY') {
+      chrome.runtime
+        .sendMessage({
+          type: 'INKLEAF_VERIFY_LICENSE',
+          productId: msg.productId || '',
+          licenseKey: msg.licenseKey || '',
+        })
+        .then((res) => {
+          forwardToPage({
+            type: 'LICENSE_VERIFY_RESULT',
+            requestId: msg.requestId,
+            result: res || { valid: false, message: '验证失败' },
+          });
+        })
+        .catch(() => {
+          forwardToPage({
+            type: 'LICENSE_VERIFY_RESULT',
+            requestId: msg.requestId,
+            result: { valid: false, message: '插件通信失败，请刷新页面后重试' },
+          });
+        });
+    } else if (msg.type === 'LICENSE_CLEAR') {
+      chrome.runtime
+        .sendMessage({ type: 'INKLEAF_CLEAR_LICENSE' })
+        .then(() => {
+          forwardToPage({ type: 'LICENSE_CLEAR_RESULT', requestId: msg.requestId, ok: true });
+        })
+        .catch(() => {
+          forwardToPage({ type: 'LICENSE_CLEAR_RESULT', requestId: msg.requestId, ok: false });
+        });
     }
   });
 

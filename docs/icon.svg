@@ -1,10 +1,97 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="28" fill="#14161b"/>
-  <rect x="4" y="4" width="120" height="120" rx="24" fill="none" stroke="#2c313c" stroke-width="2"/>
-  <path d="M30 34c0-4.4 3.6-8 8-8h22c8.8 0 16 7.2 16 16v58c-5-4-11.5-6-18-6H38c-4.4 0-8-3.6-8-8V34z" fill="#1f2430" stroke="#7dd3fc" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M98 34c0-4.4-3.6-8-8-8H68c-8.8 0-16 7.2-16 16v58c5-4 11.5-6 18-6h20c4.4 0 8-3.6 8-8V34z" fill="#171b24" stroke="#7dd3fc" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M74 48c7-2 13 0 14 6-6 3-11 2-14-6z" fill="#38bdf8"/>
-  <line x1="40" y1="48" x2="54" y2="48" stroke="#94a3b8" stroke-width="3.5" stroke-linecap="round"/>
-  <line x1="40" y1="60" x2="52" y2="60" stroke="#64748b" stroke-width="3.5" stroke-linecap="round"/>
-  <line x1="40" y1="72" x2="54" y2="72" stroke="#64748b" stroke-width="3.5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Warm matte charcoal book-cloth backdrop (zero neon, zero glare) -->
+    <linearGradient id="bgGrad" x1="60" y1="24" x2="452" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#27282b"/>
+      <stop offset="52%" stop-color="#1b1c1f"/>
+      <stop offset="100%" stop-color="#121315"/>
+    </linearGradient>
+    <!-- Soft subtle rim -->
+    <linearGradient id="rimGrad" x1="256" y1="16" x2="256" y2="496" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f5f0e6" stop-opacity="0.16"/>
+      <stop offset="50%" stop-color="#a8a29e" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.28"/>
+    </linearGradient>
+    <!-- Warm ivory book paper -->
+    <linearGradient id="paperGrad" x1="112" y1="136" x2="256" y2="378" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f5f0e6"/>
+      <stop offset="72%" stop-color="#e3dacb"/>
+      <stop offset="100%" stop-color="#cfc3b0"/>
+    </linearGradient>
+    <linearGradient id="spineShade" x1="224" y1="256" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1c1917" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#1c1917" stop-opacity="0.22"/>
+    </linearGradient>
+    <!-- Muted botanical forest-sage leaf (calm, editorial, non-fluorescent) -->
+    <linearGradient id="leafGrad" x1="256" y1="114" x2="402" y2="378" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6b9676"/>
+      <stop offset="52%" stop-color="#4b7557"/>
+      <stop offset="100%" stop-color="#31523b"/>
+    </linearGradient>
+    <linearGradient id="leafHighlight" x1="262" y1="126" x2="376" y2="262" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f5f0e6" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#f5f0e6" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="symbolShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#09090b" flood-opacity="0.52"/>
+    </filter>
+  </defs>
+
+  <rect x="20" y="20" width="472" height="472" rx="116" fill="url(#bgGrad)"/>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="none" stroke="url(#rimGrad)" stroke-width="5"/>
+
+  <g filter="url(#symbolShadow)">
+    <!-- Left warm ivory page -->
+    <path
+      d="M112 168
+         C112 146 130 130 152 132
+         L194 136
+         C228 140 250 162 256 190
+         L256 380
+         C236 362 208 352 174 352
+         L142 352
+         C125 352 112 339 112 322
+         Z"
+      fill="url(#paperGrad)"
+    />
+    <path
+      d="M224 148
+         C240 156 252 172 256 190
+         L256 380
+         C246 370 235 363 224 358
+         Z"
+      fill="url(#spineShade)"
+    />
+    <!-- Subtle ink lines -->
+    <rect x="144" y="188" width="76" height="15" rx="7.5" fill="#292524" fill-opacity="0.28"/>
+    <rect x="144" y="225" width="64" height="15" rx="7.5" fill="#292524" fill-opacity="0.21"/>
+    <rect x="144" y="262" width="72" height="15" rx="7.5" fill="#292524" fill-opacity="0.17"/>
+
+    <!-- Right muted botanical sage-forest leaf -->
+    <path
+      d="M256 380
+         L256 190
+         C262 146 312 108 398 112
+         C402 206 394 282 356 326
+         C332 354 294 362 256 380
+         Z"
+      fill="url(#leafGrad)"
+    />
+    <path
+      d="M262 194
+         C268 152 314 118 390 118
+         C366 176 324 224 262 280
+         Z"
+      fill="url(#leafHighlight)"
+    />
+    <!-- Warm cream midrib vein -->
+    <path
+      d="M258 360 C278 290 315 224 366 158"
+      fill="none"
+      stroke="#f5f0e6"
+      stroke-opacity="0.68"
+      stroke-width="10"
+      stroke-linecap="round"
+    />
+  </g>
 </svg>
