@@ -1,6 +1,0 @@
-{
-  "name": "InkLeaf EPUB Reader",
-  "description": "Dark-mode Chrome EPUB reader with native DOM text selection, live system dark-mode detection, anchor-locked responsive reflow for side panels, and one-click MV3 Chrome extension export.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
