@@ -10,6 +10,8 @@ const SHELL_ASSETS = [
   './lib/epub.js',
   './lib/db.js',
   './lib/reader.js',
+  './lib/shelf.js',
+  './lib/importer.js',
   './icon.svg',
   './manifest.webmanifest',
   './privacy.html',
