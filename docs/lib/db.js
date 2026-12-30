@@ -146,8 +146,28 @@ export function getBookPercent(meta) {
   return Math.max(0, Math.min(100, Math.round(((ch + ratio) / total) * 100)));
 }
 
+export function getLastReadTimestamp(meta) {
+  if (!meta) return 0;
+  return Math.max(
+    meta.lastReadAt || 0,
+    (meta.progress && meta.progress.updatedAt) || 0,
+  );
+}
+
+/**
+ * Keeps actively read books at the top (sorted by lastReadAt desc), followed by
+ * unread books sorted by addedAt desc, so batch-importing unread EPUBs never
+ * evicts the book the user is currently reading.
+ */
 export function sortBooksForShelf(books) {
-  return books
-    .slice()
-    .sort((a, b) => (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
+  return books.slice().sort((a, b) => {
+    const readDiff = getLastReadTimestamp(b) - getLastReadTimestamp(a);
+    if (readDiff !== 0) return readDiff;
+    return (b.addedAt || b.updatedAt || 0) - (a.addedAt || a.updatedAt || 0);
+  });
+}
+
+export function pickRecentBook(books) {
+  if (!books || !books.length) return null;
+  return sortBooksForShelf(books)[0];
 }

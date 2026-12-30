@@ -11,6 +11,17 @@
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="stylesheet" href="./app.css" />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('inkleaf-theme') || 'dark';
+          var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var isDark = mode === 'dark' ? true : mode === 'light' ? false : sysDark;
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body data-view="shelf">
     <!-- Hidden file & folder inputs -->
@@ -39,16 +50,17 @@
           <span id="shelf-count-pill" class="count-pill">0 本书</span>
         </div>
 
+        <div class="search-wrap" id="shelf-search-wrap" hidden>
+          <input
+            id="shelf-search"
+            type="search"
+            placeholder="搜索书名或作者…"
+            data-i18n-placeholder="searchPlaceholder"
+            aria-label="Search bookshelf"
+          />
+        </div>
+
         <div class="shelf-actions">
-          <div class="search-wrap" id="shelf-search-wrap" hidden>
-            <input
-              id="shelf-search"
-              type="search"
-              placeholder="搜索书名或作者…"
-              data-i18n-placeholder="searchPlaceholder"
-              aria-label="Search bookshelf"
-            />
-          </div>
           <button
             id="btn-lang-shelf"
             class="text-btn lang-btn"
@@ -153,11 +165,12 @@
             id="btn-back-shelf"
             class="text-btn back-btn"
             type="button"
-            data-i18n="btnBackShelf"
             data-i18n-title="btnBackShelfTitle"
             title="保存进度并返回书架"
+            aria-label="Back to shelf"
           >
-            ← 书架
+            <span aria-hidden="true">←</span>
+            <span class="back-label" data-i18n="btnBackShelfLabel">书架</span>
           </button>
           <button
             id="btn-toc"
@@ -195,11 +208,21 @@
             id="btn-add-bookmark"
             class="text-btn bookmark-btn"
             type="button"
-            data-i18n="btnAddBookmark"
             data-i18n-title="btnAddBookmarkTitle"
             title="把当前位置或划选句标为重要位置（方便下次直接跳到这里）"
+            aria-label="Save Spot"
           >
-            ★ 标记位置
+            <span aria-hidden="true">★</span>
+            <span class="bm-label" data-i18n="btnAddBookmarkLabel">标记位置</span>
+          </button>
+          <button
+            id="btn-font-reader"
+            class="text-btn font-btn"
+            type="button"
+            data-i18n-title="fontToggleTitle"
+            title="切换无衬线 / 衬线字体"
+          >
+            黑体
           </button>
           <button
             id="btn-lang-reader"

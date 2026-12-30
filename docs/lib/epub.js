@@ -1,7 +1,60 @@
-// EPUB structure parser, cover thumbnailer, and native-DOM chapter sanitizer.
+// EPUB structure parser, cover thumbnailer, and XHTML-safe native-DOM chapter sanitizer.
 import { parseZipFromBlob } from './zip.js';
 
 const COVER_MAX_WIDTH = 160;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
+
+const ALLOWED_INLINE_STYLE_PROPS = new Set([
+  'text-align',
+  'font-weight',
+  'font-style',
+  'text-decoration',
+  'text-indent',
+  'vertical-align',
+  'list-style-type',
+  'text-transform',
+  'font-variant',
+  'margin-top',
+  'margin-bottom',
+  'padding-top',
+  'padding-bottom',
+  'border-collapse',
+  'page-break-before',
+  'break-before',
+]);
+
+const DANGEROUS_ELEMENTS = new Set([
+  'script',
+  'style',
+  'iframe',
+  'object',
+  'embed',
+  'link',
+  'meta',
+  'base',
+  'form',
+  'template',
+  'foreignobject',
+  'animate',
+  'set',
+  'handler',
+]);
+
+const STRIPPED_ATTRS = new Set([
+  'srcdoc',
+  'formaction',
+  'action',
+  'bgcolor',
+  'text',
+  'color',
+  'link',
+  'vlink',
+  'alink',
+  'background',
+]);
+
+const URL_ATTRS = new Set(['href', 'xlink:href', 'src', 'poster', 'data']);
 
 export function cleanText(str, maxLen) {
   const s = String(str || '').replace(/\s+/g, ' ').trim();
@@ -39,6 +92,96 @@ export function guessMime(path) {
     avif: 'image/avif',
   };
   return map[ext] || 'application/octet-stream';
+}
+
+/**
+ * Returns true for URLs that could execute script or inject active content.
+ * Allows safe raster data: URIs (png/jpeg/gif/webp/avif), http(s), blob, and relative/fragment links.
+ */
+export function isDangerousUrl(value) {
+  const normalized = String(value || '').replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+  if (!normalized) return false;
+  if (normalized.startsWith('javascript:') || normalized.startsWith('vbscript:')) {
+    return true;
+  }
+  if (normalized.startsWith('data:')) {
+    return !/^data:image\/(png|jpe?g|gif|webp|avif);base64,/i.test(normalized);
+  }
+  return false;
+}
+
+/**
+ * Keeps safe structural/typographic inline CSS while stripping hardcoded colors,
+ * backgrounds, fixed widths, positioning, and active CSS expressions.
+ */
+export function sanitizeInlineStyle(styleValue) {
+  const kept = [];
+  for (const decl of String(styleValue || '').split(';')) {
+    const colonIdx = decl.indexOf(':');
+    if (colonIdx === -1) continue;
+    const prop = decl.slice(0, colonIdx).trim().toLowerCase();
+    const val = decl.slice(colonIdx + 1).trim();
+    if (!prop || !val || !ALLOWED_INLINE_STYLE_PROPS.has(prop)) continue;
+    if (/expression\s*\(|javascript:|vbscript:|url\s*\(|@import|behavior\s*:/i.test(val)) {
+      continue;
+    }
+    kept.push(prop + ': ' + val);
+  }
+  return kept.join('; ');
+}
+
+function cloneNodeToHtmlDoc(node, htmlDoc) {
+  if (node.nodeType === 3) {
+    return htmlDoc.createTextNode(node.nodeValue || '');
+  }
+  if (node.nodeType !== 1) return null;
+
+  const ns = node.namespaceURI;
+  const local = (node.localName || node.nodeName || '').toLowerCase();
+  if (!local || DANGEROUS_ELEMENTS.has(local)) return null;
+
+  const el =
+    ns === SVG_NS || ns === MATHML_NS
+      ? htmlDoc.createElementNS(ns, node.localName)
+      : htmlDoc.createElement(local);
+
+  for (const attr of Array.from(node.attributes)) {
+    try {
+      if (attr.namespaceURI === 'http://www.w3.org/1999/xlink') {
+        el.setAttribute('xlink:' + attr.localName, attr.value);
+      } else if (attr.name !== 'xmlns' && !attr.name.startsWith('xmlns:')) {
+        el.setAttribute(attr.name, attr.value);
+      }
+    } catch {}
+  }
+
+  for (const child of Array.from(node.childNodes)) {
+    const cloned = cloneNodeToHtmlDoc(child, htmlDoc);
+    if (cloned) el.appendChild(cloned);
+  }
+  return el;
+}
+
+/**
+ * Parses EPUB chapter markup as strict XHTML first so self-closing tags such as
+ * `<a id="p12"/>` or `<div/>` never swallow following siblings in HTML5 mode,
+ * falling back to `text/html` for non-well-formed EPUBs.
+ */
+function parseChapterToHtmlDoc(raw) {
+  const parser = new DOMParser();
+  const xmlDoc = parser.parseFromString(raw, 'application/xhtml+xml');
+  if (!xmlDoc.getElementsByTagName('parsererror').length) {
+    const xmlBody = xmlDoc.getElementsByTagNameNS('*', 'body')[0] || xmlDoc.documentElement;
+    if (xmlBody) {
+      const htmlDoc = document.implementation.createHTMLDocument('');
+      for (const child of Array.from(xmlBody.childNodes)) {
+        const cloned = cloneNodeToHtmlDoc(child, htmlDoc);
+        if (cloned) htmlDoc.body.appendChild(cloned);
+      }
+      return htmlDoc;
+    }
+  }
+  return parser.parseFromString(raw, 'text/html');
 }
 
 export function parseNavTocXml(xhtml) {
@@ -287,12 +430,18 @@ export async function loadAndSanitizeChapter(book, chapterIdx, t) {
     return { html: '<p>' + tr('fallbackEmptyChapter') + '</p>', heading: ch.title, objectUrls: [] };
   }
   const raw = new TextDecoder('utf-8').decode(rawBytes);
-  const doc = new DOMParser().parseFromString(raw, 'text/html');
-  doc.querySelectorAll('script,style,iframe,object,embed,link,meta').forEach((n) => n.remove());
+  const doc = parseChapterToHtmlDoc(raw);
+
+  // Strip dangerous elements (handles both HTML and SVG mixed-case local names)
+  for (const el of Array.from(doc.body.querySelectorAll('*'))) {
+    if (DANGEROUS_ELEMENTS.has((el.localName || el.tagName || '').toLowerCase())) {
+      el.remove();
+    }
+  }
 
   const neededImgs = new Map();
   doc.body.querySelectorAll('img, image').forEach((el) => {
-    const isSvgImage = el.tagName.toLowerCase() === 'image';
+    const isSvgImage = (el.localName || el.tagName).toLowerCase() === 'image';
     const attrVal = isSvgImage
       ? el.getAttribute('xlink:href') || el.getAttribute('href')
       : el.getAttribute('src');
@@ -330,18 +479,22 @@ export async function loadAndSanitizeChapter(book, chapterIdx, t) {
     'P', 'BLOCKQUOTE', 'PRE', 'UL', 'OL', 'FIGURE', 'TABLE',
   ]);
   doc.body.querySelectorAll('*').forEach((el) => {
+    const tagLower = (el.localName || el.tagName || '').toLowerCase();
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase();
-      if (
-        name.startsWith('on') ||
-        name === 'style' ||
-        name === 'bgcolor' ||
-        name === 'text' ||
-        name === 'color'
-      ) {
+      if (name.startsWith('on') || STRIPPED_ATTRS.has(name)) {
         el.removeAttribute(attr.name);
-      } else if ((name === 'href' || name === 'src') && /^\s*javascript:/i.test(attr.value)) {
-        el.setAttribute(attr.name, '#');
+      } else if (name === 'style') {
+        const cleaned = sanitizeInlineStyle(attr.value);
+        if (cleaned) el.setAttribute('style', cleaned);
+        else el.removeAttribute(attr.name);
+      } else if (URL_ATTRS.has(name)) {
+        if (tagLower === 'use' && !String(attr.value || '').trim().startsWith('#')) {
+          el.removeAttribute(attr.name);
+        } else if (isDangerousUrl(attr.value)) {
+          if (tagLower === 'a' && name === 'href') el.setAttribute(attr.name, '#');
+          else el.removeAttribute(attr.name);
+        }
       }
     }
     if (blockTags.has(el.tagName)) {
@@ -350,8 +503,9 @@ export async function loadAndSanitizeChapter(book, chapterIdx, t) {
   });
 
   const heading = cleanText(doc.body.querySelector('h1,h2,h3')?.textContent, 120);
-  if (heading && /^(第 \d+ 节|Section \d+)$/.test(ch.title)) {
+  const upgradedTitle = Boolean(heading && /^(第 \d+ 节|Section \d+)$/.test(ch.title));
+  if (upgradedTitle) {
     ch.title = heading;
   }
-  return { html: doc.body.innerHTML, heading: heading || ch.title, objectUrls };
+  return { html: doc.body.innerHTML, heading: heading || ch.title, upgradedTitle, objectUrls };
 }

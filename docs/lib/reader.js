@@ -2,6 +2,11 @@
 import { idbPutMeta, writeLocalProgress } from './db.js';
 import { cleanText, loadAndSanitizeChapter, resolvePath } from './epub.js';
 
+function findBlockById(root, blockId) {
+  if (!blockId) return null;
+  return root.querySelector('[data-block-id="' + CSS.escape(String(blockId)) + '"]');
+}
+
 export function createReaderController({
   state,
   els,
@@ -10,6 +15,7 @@ export function createReaderController({
   createBookmarkElement,
 }) {
   let lastScrollTop = 0;
+  let lastWorkspaceWidth = 0;
   let autoHideLockedUntil = 0;
   let saveTimer = null;
   let scrollTimer = null;
@@ -23,11 +29,14 @@ export function createReaderController({
     state.chapterObjectUrls = [];
   }
 
+  function resetLayoutWidth() {
+    lastWorkspaceWidth = 0;
+  }
+
   function setToolbarAutoHidden(hidden) {
     if (state.view !== 'reader') return;
     const isHidden = document.body.classList.contains('toolbar-auto-hidden');
     if (isHidden === hidden) return;
-    captureAnchor();
     document.body.classList.toggle('toolbar-auto-hidden', hidden);
     autoHideLockedUntil = Date.now() + 280;
     requestAnimationFrame(() => {
@@ -56,7 +65,7 @@ export function createReaderController({
 
   function restoreAnchor() {
     if (state.view !== 'reader' || !state.anchor) return;
-    const target = els.content.querySelector('[data-block-id="' + state.anchor.id + '"]');
+    const target = findBlockById(els.content, state.anchor.id);
     if (!target) return;
     const vpRect = els.viewport.getBoundingClientRect();
     const r = target.getBoundingClientRect();
@@ -85,6 +94,7 @@ export function createReaderController({
     if (!state.activeBook || !state.activeMeta) return;
     const { within, overall } = computeOverallProgress();
     const ch = state.activeBook.chapters[state.chapterIndex];
+    const now = Date.now();
     const progress = {
       chapterIndex: state.chapterIndex,
       chapterTitle: ch ? ch.title : '',
@@ -93,10 +103,11 @@ export function createReaderController({
       scrollRatio: Number(within.toFixed(4)),
       percent: Math.round(overall * 100),
       fontScale: state.fontScale,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
     state.activeMeta.progress = progress;
-    state.activeMeta.updatedAt = progress.updatedAt;
+    state.activeMeta.lastReadAt = now;
+    state.activeMeta.updatedAt = now;
     writeLocalProgress(state.activeMeta.key, progress);
     idbPutMeta(state.activeMeta).catch(() => {});
   }
@@ -119,6 +130,7 @@ export function createReaderController({
   function updateLayout(width) {
     if (state.view !== 'reader' || !width) return;
     const w = Math.max(280, Math.round(width));
+    lastWorkspaceWidth = w;
     const scale = state.fontScale / 100;
     const isWide = w >= 1020;
     const isCompact = w < 620;
@@ -234,7 +246,7 @@ export function createReaderController({
       }
     }
     if (state.anchor) {
-      const target = els.content.querySelector('[data-block-id="' + state.anchor.id + '"]');
+      const target = findBlockById(els.content, state.anchor.id);
       if (target) restoreAnchor();
       else if (state.pendingScrollTop) els.viewport.scrollTop = Math.max(0, state.pendingScrollTop);
     } else if (state.pendingScrollTop) {
@@ -251,7 +263,11 @@ export function createReaderController({
     const clampedIdx = Math.max(0, Math.min(chapters.length - 1, index));
     const seq = ++state.chapterRenderSeq;
 
-    const { html, heading, objectUrls } = await loadAndSanitizeChapter(book, clampedIdx, t);
+    const { html, heading, upgradedTitle, objectUrls } = await loadAndSanitizeChapter(
+      book,
+      clampedIdx,
+      t,
+    );
     if (seq !== state.chapterRenderSeq || state.activeBook !== book) {
       objectUrls.forEach((u) => URL.revokeObjectURL(u));
       return;
@@ -260,6 +276,15 @@ export function createReaderController({
     revokeChapterUrls();
     state.chapterObjectUrls = objectUrls;
     state.chapterIndex = clampedIdx;
+
+    if (upgradedTitle) {
+      for (const item of book.toc) {
+        if (item.chapterIndex === clampedIdx && /^(第 \d+ 节|Section \d+)$/.test(item.label)) {
+          item.label = heading;
+        }
+      }
+      renderReaderToc();
+    }
 
     els.content.innerHTML = html;
     els.viewport.scrollTop = 0;
@@ -315,7 +340,7 @@ export function createReaderController({
       captureAnchor();
       anchor = state.anchor ? { ...state.anchor } : null;
       const targetBlock =
-        (anchor && els.content.querySelector('[data-block-id="' + anchor.id + '"]')) ||
+        (anchor && findBlockById(els.content, anchor.id)) ||
         els.content.querySelector('[data-block-id]');
       quote = cleanText(targetBlock ? targetBlock.textContent : ch.title, 100);
     }
@@ -396,18 +421,24 @@ export function createReaderController({
     if (document.visibilityState === 'hidden') saveProgressNow();
   });
 
+  // Only trigger responsive reflow & anchor restoration when WIDTH actually changes
+  // (ignores height-only changes from toolbar auto-hide animation).
   const ro = new ResizeObserver((entries) => {
     if (state.view !== 'reader') return;
     for (const entry of entries) {
-      updateLayout(entry.contentRect.width);
+      const w = Math.round(entry.contentRect.width);
+      if (w > 0 && w !== lastWorkspaceWidth) {
+        updateLayout(w);
+        lastScrollTop = els.viewport.scrollTop;
+        autoHideLockedUntil = Math.max(autoHideLockedUntil, Date.now() + 120);
+      }
     }
-    lastScrollTop = els.viewport.scrollTop;
-    autoHideLockedUntil = Math.max(autoHideLockedUntil, Date.now() + 120);
   });
   ro.observe(els.workspace);
 
   return {
     revokeChapterUrls,
+    resetLayoutWidth,
     captureAnchor,
     saveProgressNow,
     scheduleSaveProgress,

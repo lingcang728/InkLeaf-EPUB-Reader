@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   getBookPercent,
   pickNewerProgress,
+  pickRecentBook,
   sortBooksForShelf,
   stripLegacyHeavyMeta,
 } from '../docs/lib/db.js';
@@ -34,15 +35,17 @@ test('stripLegacyHeavyMeta removes embedded chapters and toc without mutating in
   assert.equal(Array.isArray(raw.chapters), true);
 });
 
-test('sortBooksForShelf returns a sorted copy without mutating input', () => {
+test('sortBooksForShelf and pickRecentBook keep read books above newly imported unread books', () => {
   const books = [
-    { key: 'a', addedAt: 100, updatedAt: 100 },
-    { key: 'b', addedAt: 200, updatedAt: 300 },
+    { key: 'read-old', addedAt: 100, lastReadAt: 500, updatedAt: 500 },
+    { key: 'unread-new-1', addedAt: 2000, lastReadAt: 0, updatedAt: 2000 },
+    { key: 'unread-new-2', addedAt: 3000, lastReadAt: 0, updatedAt: 3000 },
   ];
   const sorted = sortBooksForShelf(books);
   assert.deepEqual(
     sorted.map((b) => b.key),
-    ['b', 'a'],
+    ['read-old', 'unread-new-2', 'unread-new-1'],
   );
-  assert.equal(books[0].key, 'a');
+  assert.equal(pickRecentBook(books).key, 'read-old');
+  assert.equal(books[0].key, 'read-old');
 });

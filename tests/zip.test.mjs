@@ -16,11 +16,11 @@ function buildZip(entries, { comment = '' } = {}) {
   const localParts = [];
   const cdParts = [];
   let offset = 0;
-  for (const { name, data, compress = true } of entries) {
+  for (const { name, data, compress = true, rawCompressed } of entries) {
     const nameBytes = Buffer.from(name, 'utf8');
     const raw = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
-    const body = compress ? zlib.deflateRawSync(raw) : raw;
-    const method = compress ? 8 : 0;
+    const body = rawCompressed || (compress ? zlib.deflateRawSync(raw) : raw);
+    const method = rawCompressed || compress ? 8 : 0;
     const crc = crc32(raw);
 
     const lfh = Buffer.alloc(30);
@@ -74,6 +74,28 @@ test('parseZipFromBlob reads both STORE and DEFLATE entries case-insensitively',
   const ch1 = await zip.readEntry('/oebps/ch1.xhtml');
   assert.equal(new TextDecoder().decode(ch1), '<h1>你好 InkLeaf</h1><p>Hello world</p>');
   assert.equal(await zip.readEntry('missing.xhtml'), null);
+});
+
+test('parseZipFromBlob handles ZIP comments and rejects corrupted central directory or bad deflate cleanly', async () => {
+  const commented = buildZip(
+    [{ name: 'a.txt', data: 'ok', compress: false }],
+    { comment: 'ZIP archive comment with trailing text' },
+  );
+  const zip = await parseZipFromBlob(commented);
+  assert.equal(new TextDecoder().decode(await zip.readEntry('a.txt')), 'ok');
+
+  const badDeflate = buildZip([
+    { name: 'bad.txt', data: 'ignored', rawCompressed: Buffer.from([0xff, 0xff, 0xff, 0xff]) },
+  ]);
+  const badZip = await parseZipFromBlob(badDeflate);
+  await assert.rejects(() => badZip.readEntry('bad.txt'));
+
+  const badBytes = Buffer.from(await commented.arrayBuffer());
+  // Corrupt the central directory signature (PK\x01\x02)
+  const cdSigPos = badBytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  assert.ok(cdSigPos > 0);
+  badBytes[cdSigPos] = 0x00;
+  await assert.rejects(() => parseZipFromBlob(new Blob([badBytes])), /errCorruptZip/);
 });
 
 test('parseZipFromBlob rejects non-ZIP input cleanly', async () => {

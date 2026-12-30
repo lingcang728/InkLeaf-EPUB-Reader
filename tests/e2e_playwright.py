@@ -3,9 +3,7 @@
 import http.server
 import io
 import json
-import os
 import socketserver
-import sys
 import tempfile
 import threading
 import zipfile
@@ -69,7 +67,7 @@ def make_test_epub(
         z.writestr(
             "OEBPS/ch1.xhtml",
             f"""<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml">
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink">
 <body>
   <h1>第一章 缘起与测试</h1>
   {body_extra}
@@ -120,7 +118,7 @@ def assert_header_clean(page, label: str) -> None:
                 for (const el of items) {
                     const r = el.getBoundingClientRect();
                     if (r.right > hr.right + 1 || r.left < hr.left - 1) {
-                        issues.push({ type: 'clipped', id: el.id || el.className, text: el.textContent.trim().slice(0, 20) });
+                        issues.push({ type: 'clipped', id: el.id || el.className, text: el.textContent.trim().slice(0, 20), r: [Math.round(r.left), Math.round(r.right)], hr: [Math.round(hr.left), Math.round(hr.right)] });
                     }
                     if (r.height > hr.height + 2) {
                         issues.push({ type: 'tall', id: el.id || el.className, h: Math.round(r.height) });
@@ -151,10 +149,25 @@ def run_tests() -> None:
     console_errors = []
     page_errors = []
 
+    adversarial_xhtml = """
+      <a id="selfclose"/>
+      <p id="after-selfclose" style="color:#000;background:#fff;text-align:center;">Paragraph right after self-closing anchor.</p>
+      <base href="https://evil.example/"/>
+      <form action="javascript:alert(1)"><button formaction="javascript:alert(2)">nope</button></form>
+      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">
+        <a xlink:href="javascript:alert(3)"><rect width="20" height="20"/></a>
+        <use href="https://evil.example/a.svg#x"/>
+      </svg>
+    """
+
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
         book_a = tmp_dir / "book-a.epub"
-        make_test_epub(book_a, title="第一本书 Alpha", author="Author A")
+        book_b = tmp_dir / "book-b.epub"
+        book_c = tmp_dir / "book-c.epub"
+        make_test_epub(book_a, title="第一本书 Alpha", author="Author A", body_extra=adversarial_xhtml)
+        make_test_epub(book_b, title="第二本书 Beta", author="Author B", para_count=6)
+        make_test_epub(book_c, title="第三本书 Gamma", author="Author C", para_count=6)
 
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
@@ -163,30 +176,87 @@ def run_tests() -> None:
             page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
             page.on("pageerror", lambda e: page_errors.append(str(e)))
 
-            # 1. Empty shelf renders cleanly at 1440x900 and 853x533 (150% zoom)
+            # 1. Empty shelf renders cleanly across 1440, 853 (150% zoom), 600, 450
             page.goto(base_url, wait_until="networkidle")
             page.wait_for_selector("#shelf-empty:not([hidden])")
-            assert_header_clean(page, "empty_1440")
-            page.set_viewport_size({"width": 853, "height": 533})
-            page.wait_for_timeout(150)
-            assert_header_clean(page, "empty_853_150pct")
+            for w, h, tag in [(1440, 900, "empty_1440"), (853, 533, "empty_853"), (600, 800, "empty_600"), (450, 800, "empty_450")]:
+                page.set_viewport_size({"width": w, "height": h})
+                page.wait_for_timeout(120)
+                assert_header_clean(page, tag)
             page.set_viewport_size({"width": 1440, "height": 900})
 
-            # 2. Import EPUB -> opens reader with native DOM
+            # 2. Import adversarial EPUB -> verifies XHTML self-closing + XSS + inline style allowlist
             page.set_input_files("#file-input", str(book_a))
             page.wait_for_selector("#reader-view:not([hidden])", timeout=10000)
             page.wait_for_function("() => document.querySelectorAll('#epub-content [data-block-id]').length >= 30")
-            assert_header_clean(page, "reader_1440")
-            assert "1 / 2" in page.text_content("#chapter-counter")
 
-            # 3. Navigate to Chapter 2 and back to Chapter 1
+            san = page.evaluate(
+                """() => {
+                    const prose = document.getElementById('epub-content');
+                    const a = prose.querySelector('a#selfclose');
+                    const pAfter = prose.querySelector('p#after-selfclose');
+                    return {
+                        selfCloseChildren: a ? a.children.length : -1,
+                        pInsideAnchor: Boolean(pAfter && pAfter.closest('a')),
+                        pStyle: pAfter ? pAfter.getAttribute('style') : null,
+                        hasBase: Boolean(prose.querySelector('base')),
+                        hasForm: Boolean(prose.querySelector('form')),
+                        hasJavascriptUri: prose.innerHTML.toLowerCase().includes('javascript:'),
+                        externalUseHref: prose.querySelector('use') ? prose.querySelector('use').getAttribute('href') : null,
+                    };
+                }"""
+            )
+            assert san["selfCloseChildren"] == 0, f"Self-closing <a> swallowed children: {san}"
+            assert not san["pInsideAnchor"], f"Following <p> trapped inside <a>: {san}"
+            assert san["pStyle"] == "text-align: center", f"Safe inline style not preserved: {san}"
+            assert not san["hasBase"] and not san["hasForm"], f"Dangerous elements survived: {san}"
+            assert not san["hasJavascriptUri"], f"XSS javascript: URI survived sanitization: {san}"
+            assert san["externalUseHref"] is None, f"External SVG <use> survived: {san}"
+
+            # 3. Scroll + toolbar auto-hide MUST NOT snap scrollTop back
+            scroll_check = page.evaluate(
+                """async () => {
+                    const vp = document.getElementById('reader-viewport');
+                    vp.scrollTop = 300;
+                    vp.dispatchEvent(new Event('scroll'));
+                    await new Promise(r => setTimeout(r, 140));
+                    vp.scrollTop = 580;
+                    vp.dispatchEvent(new Event('scroll'));
+                    const samples = [];
+                    for (let i = 0; i < 8; i++) {
+                        await new Promise(r => setTimeout(r, 35));
+                        samples.push(Math.round(vp.scrollTop));
+                    }
+                    return {
+                        hidden: document.body.classList.contains('toolbar-auto-hidden'),
+                        minScroll: Math.min(...samples),
+                        finalScroll: samples[samples.length - 1],
+                    };
+                }"""
+            )
+            assert scroll_check["hidden"], "Toolbar should auto-hide on downward scroll"
+            assert scroll_check["minScroll"] >= 560, f"Scroll snapped back during toolbar auto-hide: {scroll_check}"
+
+            # Reset scroll to top so toolbar is visible, then check ALL split-screen widths in ZH & EN
+            page.evaluate("const vp = document.getElementById('reader-viewport'); vp.scrollTop = 0; vp.dispatchEvent(new Event('scroll'));")
+            page.wait_for_timeout(250)
+            for lang_tag in ["zh", "en"]:
+                for w, h in [(1440, 900), (853, 533), (600, 800), (450, 800)]:
+                    page.set_viewport_size({"width": w, "height": h})
+                    page.wait_for_timeout(120)
+                    assert_header_clean(page, f"reader_{lang_tag}_{w}x{h}")
+                page.click("#btn-lang-reader")
+                page.wait_for_timeout(100)
+            page.set_viewport_size({"width": 1440, "height": 900})
+
+            # 4. Serif / Sans font toggle + Chapter navigation + Bookmark
+            page.click("#btn-font-reader")
+            assert page.get_attribute("#epub-content", "data-font") == "serif"
             page.click("#btn-next")
             page.wait_for_function("() => document.getElementById('chapter-counter').textContent.includes('2 / 2')")
-            assert "第二章 深入验证" in page.text_content("#epub-content")
             page.click("#btn-prev")
             page.wait_for_function("() => document.getElementById('chapter-counter').textContent.includes('1 / 2')")
 
-            # 4. Save a bookmark (Important Spot)
             page.click("#btn-add-bookmark")
             page.wait_for_selector("#bm-modal:not([hidden])")
             page.fill("#bm-note-input", "关键测试位置")
@@ -194,34 +264,51 @@ def run_tests() -> None:
             page.wait_for_selector("#bm-modal", state="hidden")
             assert page.text_content("#drawer-bm-count").strip() == "1"
 
-            # 5. Return to shelf -> book card + recent banner + jump modal work
+            # 5. Back to shelf -> batch import 2 unread books -> Book A MUST remain "Recently Read"!
             page.click("#btn-back-shelf")
             page.wait_for_selector("#shelf-view:not([hidden])")
             page.wait_for_selector("#recent-banner:not([hidden])")
             assert "第一本书 Alpha" in page.text_content("#recent-title")
-            assert_header_clean(page, "shelf_with_book_1440")
 
+            page.set_input_files("#file-input", [str(book_b), str(book_c)])
+            page.wait_for_selector("#batch-modal:not([hidden])")
+            page.click("#btn-batch-start")
+            page.wait_for_selector("#batch-modal", state="hidden", timeout=15000)
+            page.wait_for_function("() => document.querySelectorAll('#book-grid .book-card').length === 3")
+
+            assert "第一本书 Alpha" in page.text_content("#recent-title"), (
+                f"Batch import evicted actively read book! Got: {page.text_content('#recent-title')}"
+            )
+
+            # 6. Shelf with 3 books (search bar visible!) across 1440, 853, 600, 500, 450 in ZH & EN
+            for lang_tag in ["zh", "en"]:
+                for w, h in [(1440, 900), (853, 533), (600, 800), (500, 800), (450, 800)]:
+                    page.set_viewport_size({"width": w, "height": h})
+                    page.wait_for_timeout(120)
+                    assert_header_clean(page, f"shelf3_{lang_tag}_{w}x{h}")
+                page.click("#btn-lang-shelf")
+                page.wait_for_timeout(100)
+
+            # 7. Jump modal + Theme cycling + Pre-paint light persistence on reload
+            page.set_viewport_size({"width": 1440, "height": 900})
             page.click("#btn-recent-jump")
             page.wait_for_selector("#jump-modal:not([hidden])")
             page.wait_for_function("() => document.querySelectorAll('#jump-chapters-list .toc-item').length === 2")
             assert page.text_content("#jump-bm-count").strip() == "1"
             page.click("#btn-jump-close")
 
-            # 6. Language & Theme toggle work
-            page.click("#btn-lang-shelf")
-            assert page.evaluate("() => document.documentElement.lang") == "en"
             page.click("#btn-theme-shelf")  # dark -> system
             page.click("#btn-theme-shelf")  # system -> light
             assert not page.evaluate("() => document.documentElement.classList.contains('dark')")
-            page.click("#btn-theme-shelf")  # light -> dark
-            assert page.evaluate("() => document.documentElement.classList.contains('dark')")
+            page.reload(wait_until="networkidle")
+            assert not page.evaluate("() => document.documentElement.classList.contains('dark')")
 
             browser.close()
 
     httpd.shutdown()
     assert not console_errors, f"Console errors: {console_errors}"
     assert not page_errors, f"Page errors: {page_errors}"
-    print("E2E OK: all baseline reader and shelf checks passed.")
+    print("E2E OK: all functional, security, reflow, and responsive layout checks passed.")
 
 
 if __name__ == "__main__":

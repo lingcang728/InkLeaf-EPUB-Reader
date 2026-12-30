@@ -5,12 +5,14 @@ import {
   META_STORE,
   TOC_STORE,
   getBookPercent,
+  getLastReadTimestamp,
   idbDeleteBook,
   idbGet,
   idbGetAllMeta,
   idbPutMeta,
   idbSaveBook,
   pickNewerProgress,
+  pickRecentBook,
   readLocalProgress,
   removeLocalProgress,
   sortBooksForShelf,
@@ -22,6 +24,7 @@ import { createReaderController } from './lib/reader.js';
 import { computeBlobKey } from './lib/zip.js';
 
 const THEME_KEY = 'inkleaf-theme';
+const FONT_KEY = 'inkleaf-font';
 const SHELF_BATCH_SIZE = 36;
 
 const state = {
@@ -31,6 +34,7 @@ const state = {
   searchQuery: '',
   shelfVisibleCount: SHELF_BATCH_SIZE,
   themeMode: localStorage.getItem(THEME_KEY) || 'dark',
+  fontFamily: localStorage.getItem(FONT_KEY) === 'serif' ? 'serif' : 'sans',
   activeBook: null,
   activeMeta: null,
   chapterIndex: 0,
@@ -118,6 +122,7 @@ const els = {
   btnZoomIn: document.getElementById('btn-zoom-in'),
   zoomLabel: document.getElementById('zoom-label'),
   btnAddBookmark: document.getElementById('btn-add-bookmark'),
+  btnFontReader: document.getElementById('btn-font-reader'),
   btnLangReader: document.getElementById('btn-lang-reader'),
   btnThemeReader: document.getElementById('btn-theme-reader'),
   progressFill: document.getElementById('read-progress-fill'),
@@ -283,6 +288,7 @@ function applyTheme() {
         ? false
         : darkMedia.matches;
   document.documentElement.classList.toggle('dark', isDark);
+  document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
   const labelMap = {
     dark: t('themeDark'),
     system: darkMedia.matches ? t('themeSysDark') : t('themeSysLight'),
@@ -291,6 +297,19 @@ function applyTheme() {
   const label = labelMap[state.themeMode] || t('themeDark');
   els.btnThemeShelf.textContent = label;
   els.btnThemeReader.textContent = label;
+}
+
+function applyFontFamily() {
+  els.content.dataset.font = state.fontFamily;
+  els.btnFontReader.textContent = state.fontFamily === 'serif' ? t('fontSerif') : t('fontSans');
+}
+
+function toggleFontFamily() {
+  state.fontFamily = state.fontFamily === 'serif' ? 'sans' : 'serif';
+  try {
+    localStorage.setItem(FONT_KEY, state.fontFamily);
+  } catch {}
+  applyFontFamily();
 }
 
 function cycleTheme() {
@@ -322,6 +341,7 @@ function applyLanguage() {
   });
 
   applyTheme();
+  applyFontFamily();
   if (state.view === 'shelf') {
     renderShelf();
   } else if (state.activeBook) {
@@ -358,6 +378,7 @@ els.btnThemeShelf.addEventListener('click', cycleTheme);
 els.btnThemeReader.addEventListener('click', cycleTheme);
 els.btnLangShelf.addEventListener('click', toggleLanguage);
 els.btnLangReader.addEventListener('click', toggleLanguage);
+els.btnFontReader.addEventListener('click', toggleFontFamily);
 
 // ==================== 3. BOOKSHELF ====================
 async function loadLibraryMeta() {
@@ -369,6 +390,9 @@ async function loadLibraryMeta() {
       const merged = pickNewerProgress(clean.progress, localProg);
       if (merged) {
         clean.progress = merged;
+        if ((merged.updatedAt || 0) > (clean.lastReadAt || 0)) {
+          clean.lastReadAt = merged.updatedAt;
+        }
         if ((merged.updatedAt || 0) > (clean.updatedAt || 0)) {
           clean.updatedAt = merged.updatedAt;
         }
@@ -460,7 +484,7 @@ function buildBookCard(meta) {
   const badges = document.createElement('div');
   badges.className = 'book-card-badges';
   const timeSpan = document.createElement('span');
-  timeSpan.textContent = formatRelativeTime(meta.updatedAt);
+  timeSpan.textContent = formatRelativeTime(getLastReadTimestamp(meta));
   badges.appendChild(timeSpan);
   const bms = (meta.bookmarks || []).length;
   if (bms > 0) {
@@ -521,7 +545,7 @@ function renderShelf() {
   els.shelfGridSection.hidden = false;
   document.title = t('docTitleShelf', { count });
 
-  const recent = state.books[0];
+  const recent = pickRecentBook(state.books);
   els.recentBanner.hidden = false;
   renderCoverInto(els.recentCover, recent.coverDataUrl, recent.title);
   els.recentTitle.textContent = recent.title;
@@ -533,7 +557,7 @@ function renderShelf() {
     getBookSpotLabel(recent) +
     (bmCount ? ' · ' + bmLabel : '') +
     ' · ' +
-    formatRelativeTime(recent.updatedAt);
+    formatRelativeTime(getLastReadTimestamp(recent));
   els.recentProgressFill.style.width = pct + '%';
   els.recentProgressText.textContent = pct + '%';
   els.btnRecentContinue.textContent = recent.progress ? t('btnContinue') : t('btnStart');
@@ -619,7 +643,11 @@ async function importSingleBlob(blob, fileName) {
     progress: savedProgress,
     bookmarks: (existing && Array.isArray(existing.bookmarks) && existing.bookmarks) || [],
     addedAt: (existing && existing.addedAt) || now,
-    updatedAt: now,
+    lastReadAt:
+      (existing && existing.lastReadAt) ||
+      (savedProgress && savedProgress.updatedAt) ||
+      0,
+    updatedAt: (existing && existing.updatedAt) || now,
   };
   const tocRecord = {
     key,
@@ -654,8 +682,8 @@ async function handleIncomingFiles(files, { forcePicker = false, sourceLabel = '
       showToast(t('toastParsing', { name: f.name }), 8000);
       const res = await importSingleBlob(f, f.name);
       await loadLibraryMeta();
-      showToast(t('toastImported', { title: res.title }));
       await openBookByKey(res.key);
+      showToast(t('toastImported', { title: res.title }));
     } catch (err) {
       showToast(
         (f.name || 'EPUB') + ': ' + (err && err.message ? err.message : t('toastParseFailed')),
@@ -851,10 +879,6 @@ async function runBatchStreamingImport() {
     }
 
     item.file = null;
-
-    if ((i + 1) % 8 === 0) {
-      await loadLibraryMeta();
-    }
     await yieldToBrowser();
   }
 
@@ -1122,17 +1146,29 @@ async function openBookByKey(bookKey, jumpTarget) {
     }
 
     const meta = stripLegacyHeavyMeta(rawMeta);
-    showToast(t('toastOpening', { title: meta.title }), 4000);
+    let showedOpeningToast = false;
+    const openToastTimer = setTimeout(() => {
+      showedOpeningToast = true;
+      showToast(t('toastOpening', { title: meta.title }), 4000);
+    }, 220);
 
-    const parsed = await parseEpubStructure(blob, meta.fileName || meta.title, {
-      extractCover: false,
-      t,
-    });
+    let parsed;
+    try {
+      parsed = await parseEpubStructure(blob, meta.fileName || meta.title, {
+        extractCover: false,
+        t,
+      });
+    } finally {
+      clearTimeout(openToastTimer);
+    }
 
     reader.revokeChapterUrls();
+    reader.resetLayoutWidth();
 
     const mergedProgress = pickNewerProgress(meta.progress, readLocalProgress(bookKey));
     meta.progress = mergedProgress;
+    meta.lastReadAt = Date.now();
+    meta.updatedAt = meta.lastReadAt;
     if (!Array.isArray(meta.bookmarks)) meta.bookmarks = [];
 
     state.activeBook = {
@@ -1180,7 +1216,7 @@ async function openBookByKey(bookKey, jumpTarget) {
     }
 
     await reader.renderChapter(startChapter, restore);
-    els.toast.hidden = true;
+    if (showedOpeningToast) els.toast.hidden = true;
   } catch (err) {
     showToast(t('toastOpenFailed', { err: err && err.message ? err.message : '' }), 5000);
   }
@@ -1192,6 +1228,7 @@ async function closeReaderToShelf(save = true) {
     reader.saveProgressNow();
   }
   state.chapterRenderSeq += 1;
+  reader.resetLayoutWidth();
   reader.setTocOpen(false);
   reader.revokeChapterUrls();
   els.content.innerHTML = '';
