@@ -49,7 +49,7 @@
         <img src="./icon.svg" width="36" height="36" alt="InkLeaf Reader" />
         <div>
           <h1>InkLeaf Reader — Privacy Policy / 隐私政策</h1>
-          <div class="meta">Effective Date: December 29, 2026 · <a href="./">Back to InkLeaf Reader</a></div>
+          <div class="meta">Effective Date: December 30, 2026 · <a href="./">Back to InkLeaf Reader</a></div>
         </div>
       </header>
 
@@ -58,24 +58,18 @@
         InkLeaf Reader processes all EPUB files entirely inside your browser. Your EPUB books, covers, reading progress, bookmarks, and folder selections are stored exclusively in your browser's local storage (IndexedDB and localStorage). We never upload, read, collect, or transmit your books or reading history to any server.
       </p>
 
-      <h2>2. Permissions Usage</h2>
+      <h2>2. Minimal Permissions</h2>
       <ul>
-        <li><strong>tabs</strong>: Used strictly to focus an existing InkLeaf Reader tab when clicking the extension icon, and to intercept opened <code>.epub</code> URLs so they open seamlessly inside InkLeaf Reader.</li>
-        <li><strong>storage</strong>: Used solely to cache your optional Pro license activation state locally in your Chrome profile.</li>
-        <li><strong>Host permissions</strong>: Used to inject our lightweight file bridge on InkLeaf Reader's hosted static page, read local/web <code>.epub</code> files you explicitly open, and verify optional Pro license keys against Gumroad's official API.</li>
+        <li><strong>Single-origin host permission (<code>https://lingcang728.github.io/InkLeaf-EPUB-Reader/*</code>)</strong>: Used solely so clicking the extension icon can focus an already-open InkLeaf Reader tab instead of opening duplicate tabs.</li>
+        <li>InkLeaf Reader does <strong>not</strong> request <code>tabs</code>, <code>storage</code>, or broad website permissions, and does not read your browsing history or other websites.</li>
       </ul>
 
-      <h2>3. Optional Pro License Verification (Gumroad)</h2>
+      <h2>3. No Tracking, No Ads, No External API Calls</h2>
       <p>
-        If you purchase a one-time InkLeaf Reader Pro license via Gumroad and enter your license key, the extension sends only your license key and product ID directly to Gumroad's public verification endpoint (<code>https://api.gumroad.com/v2/licenses/verify</code>) to validate your purchase. Payment processing and billing data are handled solely by Gumroad under Gumroad's Privacy Policy.
+        InkLeaf Reader does not include third-party analytics, advertising SDKs, behavioral tracking, or remote backend APIs. After loading the static shell, everything works offline locally inside Chrome. We do not collect, sell, or transfer any user data.
       </p>
 
-      <h2>4. No Tracking, No Ads, No Data Selling</h2>
-      <p>
-        InkLeaf Reader does not include third-party analytics, advertising SDKs, or behavioral tracking. We do not sell or transfer user data to third parties.
-      </p>
-
-      <h2>5. Contact</h2>
+      <h2>4. Contact</h2>
       <p>
         Questions or support requests can be submitted via our repository issues page:
         <a href="https://github.com/lingcang728/InkLeaf-EPUB-Reader/issues" target="_blank" rel="noopener noreferrer">github.com/lingcang728/InkLeaf-EPUB-Reader/issues</a>.
@@ -85,10 +79,10 @@
 
       <h2>中文说明</h2>
       <p>
-        InkLeaf Reader 是一款纯本地优先的 EPUB 阅读器。您导入的所有电子书文件、封面、书架列表、阅读进度与重要位置（书签）均 100% 保存在您本地浏览器的 IndexedDB 与 localStorage 中，绝不上传至任何服务器。我们不接入任何第三方统计或广告代码，也不收集或出售用户数据。
+        墨叶阅读（InkLeaf Reader）是一款纯本地优先的 EPUB 阅读器。您导入的所有电子书文件、封面、书架列表、阅读进度与重要位置（书签）均 100% 保存在您本地浏览器的 IndexedDB 与 localStorage 中，绝不上传至任何服务器。
       </p>
       <p>
-        仅当您主动购买并输入 Gumroad Pro 买断激活码时，插件会向 Gumroad 官方验证接口（<code>api.gumroad.com</code>）核验激活码有效性，并在本地 <code>chrome.storage.local</code> 缓存激活状态以支持离线使用。
+        本扩展不申请浏览历史（<code>tabs</code>）、本地存储或任意第三方网站权限，仅保留单域名 <code>lingcang728.github.io/InkLeaf-EPUB-Reader/*</code> 权限用于在点击工具栏图标时复用已打开的书架标签页。我们不接入任何统计、广告或第三方接口，不收集或出售任何用户数据。
       </p>
     </main>
   </body>

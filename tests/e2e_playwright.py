@@ -308,7 +308,54 @@ def run_tests() -> None:
     httpd.shutdown()
     assert not console_errors, f"Console errors: {console_errors}"
     assert not page_errors, f"Page errors: {page_errors}"
-    print("E2E OK: all functional, security, reflow, and responsive layout checks passed.")
+
+    # 8. Real Chromium unpacked MV3 extension check (zero `tabs` permission, still matches reader tab)
+    ext_dir = str((REPO_DIR / "chrome-extension").resolve())
+    with tempfile.TemporaryDirectory() as udir:
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                udir,
+                channel="chromium",
+                headless=True,
+                args=[
+                    f"--disable-extensions-except={ext_dir}",
+                    f"--load-extension={ext_dir}",
+                ],
+            )
+            sw = (
+                ctx.service_workers[0]
+                if ctx.service_workers
+                else ctx.wait_for_event("serviceworker", timeout=10000)
+            )
+            res = sw.evaluate(
+                """async () => {
+                    const m = chrome.runtime.getManifest();
+                    const matchUrl = 'https://lingcang728.github.io/InkLeaf-EPUB-Reader/*';
+                    const before = await chrome.tabs.query({ url: matchUrl });
+                    const created = await chrome.tabs.create({
+                        url: 'https://lingcang728.github.io/InkLeaf-EPUB-Reader/',
+                        active: false,
+                    });
+                    const after = await chrome.tabs.query({ url: matchUrl });
+                    return {
+                        permissions: m.permissions || [],
+                        hostPermissions: m.host_permissions || [],
+                        beforeCount: before.length,
+                        createdId: created.id,
+                        afterCount: after.length,
+                        matchedId: after[0] ? after[0].id : null,
+                    };
+                }"""
+            )
+            ctx.close()
+            assert res["permissions"] == [], f"Unexpected permissions: {res}"
+            assert res["hostPermissions"] == ["https://lingcang728.github.io/InkLeaf-EPUB-Reader/*"]
+            assert res["beforeCount"] == 0
+            assert res["afterCount"] == 1 and res["matchedId"] == res["createdId"], (
+                f"tabs.query failed without tabs permission: {res}"
+            )
+
+    print("E2E OK: hosted reader + real Chromium MV3 extension checks passed.")
 
 
 if __name__ == "__main__":

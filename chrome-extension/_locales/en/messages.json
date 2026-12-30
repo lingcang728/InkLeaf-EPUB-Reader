@@ -14,32 +14,5 @@
   "actionTitle": {
     "message": "Open InkLeaf Reader",
     "description": "Toolbar button tooltip"
-  },
-  "errInvalidKey": {
-    "message": "Please enter a valid Gumroad license key."
-  },
-  "errRefunded": {
-    "message": "This order has been refunded or is no longer valid."
-  },
-  "errInvalidCode": {
-    "message": "Invalid license key. Please check the License Key in your Gumroad email."
-  },
-  "errNetwork": {
-    "message": "Couldn't reach Gumroad verification. Check your connection and try again."
-  },
-  "errVerifyFailed": {
-    "message": "Verification failed. Please try again."
-  },
-  "errBridgeFailed": {
-    "message": "Extension connection failed. Refresh the page and try again."
-  },
-  "errFileBlocked": {
-    "message": "Browser blocked direct access to file:// URLs. Drag and drop the .epub file onto this shelf to import, or enable \"Allow access to file URLs\" for InkLeaf Reader in chrome://extensions/."
-  },
-  "errDownloadFailed": {
-    "message": "Couldn't download the EPUB directly from this link. Save it locally, then drag it onto this shelf."
-  },
-  "errTransferFailed": {
-    "message": "Failed to transfer the local EPUB. Drag and drop the file directly onto this shelf."
   }
 }

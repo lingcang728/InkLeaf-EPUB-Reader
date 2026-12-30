@@ -14,32 +14,5 @@
   "actionTitle": {
     "message": "打开墨叶阅读 (InkLeaf Reader)",
     "description": "工具栏按钮提示"
-  },
-  "errInvalidKey": {
-    "message": "请输入有效的 Gumroad 激活码"
-  },
-  "errRefunded": {
-    "message": "该订单已退款或失效"
-  },
-  "errInvalidCode": {
-    "message": "激活码无效，请核对 Gumroad 邮件中的 License Key"
-  },
-  "errNetwork": {
-    "message": "无法连接 Gumroad 验证服务，请检查网络后重试"
-  },
-  "errVerifyFailed": {
-    "message": "激活验证失败，请重试"
-  },
-  "errBridgeFailed": {
-    "message": "插件通信失败，请刷新页面后重试"
-  },
-  "errFileBlocked": {
-    "message": "浏览器拦截了直接读取 file:// 文件：请直接将 .epub 拖入当前书架页导入（或在 chrome://extensions/ 为墨叶阅读开启「允许访问文件网址」）。"
-  },
-  "errDownloadFailed": {
-    "message": "无法直接下载该链接的 EPUB 文件，请先保存到本地后拖入当前书架页。"
-  },
-  "errTransferFailed": {
-    "message": "传输本地 EPUB 失败，请直接把文件拖进当前书架页面。"
   }
 }
