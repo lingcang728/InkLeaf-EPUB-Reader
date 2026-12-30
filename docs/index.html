@@ -37,7 +37,6 @@
           <img src="./icon.svg" alt="" class="brand-icon" width="24" height="24" />
           <span id="brand-name" class="brand-name" data-i18n="brandName">墨叶阅读</span>
           <span id="shelf-count-pill" class="count-pill">0 本书</span>
-          <button id="btn-pro-badge" class="pro-pill" type="button" hidden>升级 Pro</button>
         </div>
 
         <div class="shelf-actions">
@@ -400,72 +399,6 @@
       </div>
     </div>
 
-    <!-- ==================== MODAL: PRO LIFETIME LICENSE (GUMROAD) ==================== -->
-    <div id="pro-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="pro-modal-title">
-      <div class="modal-box compact-modal">
-        <div class="modal-head">
-          <div class="modal-title-wrap">
-            <h2 id="pro-modal-title" class="modal-title" data-i18n="proModalTitle">InkLeaf Reader Pro</h2>
-            <p id="pro-modal-reason" class="modal-sub"></p>
-          </div>
-          <button id="btn-pro-close" class="icon-btn" type="button" aria-label="Close">✕</button>
-        </div>
-
-        <div class="pro-body">
-          <div class="pro-price-card">
-            <div>
-              <div class="pro-price-eyebrow" data-i18n="proEyebrow">早鸟一次性买断 · 无订阅</div>
-              <div id="pro-price-value" class="pro-price-value">$4.99</div>
-            </div>
-            <a
-              id="btn-pro-buy"
-              class="accent-btn"
-              href="#"
-              target="_blank"
-              rel="noopener noreferrer"
-              data-i18n="proBuyBtn"
-            >
-              前往 Gumroad 买断
-            </a>
-          </div>
-
-          <ul class="pro-perks" id="pro-perks-list">
-            <li id="pro-perk-1"></li>
-            <li id="pro-perk-2"></li>
-            <li id="pro-perk-3"></li>
-            <li id="pro-perk-4"></li>
-          </ul>
-
-          <form id="pro-activate-form" class="pro-activate-form">
-            <label class="bm-input-label" for="pro-key-input" data-i18n="proKeyLabel">
-              已购买？输入 Gumroad 邮件中的 License Key 激活：
-            </label>
-            <div class="pro-key-row">
-              <input
-                id="pro-key-input"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                data-i18n-placeholder="proKeyPlaceholder"
-                placeholder="例如：XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX"
-              />
-              <button id="btn-pro-activate" class="primary-btn" type="submit" data-i18n="proActivateBtn">
-                激活
-              </button>
-            </div>
-            <p id="pro-status-msg" class="pro-status-msg" hidden></p>
-          </form>
-
-          <div id="pro-unlocked-box" class="pro-unlocked-box" hidden>
-            <div id="pro-unlocked-info" class="pro-unlocked-info"></div>
-            <button id="btn-pro-deactivate" class="danger-btn" type="button" data-i18n="proDeactivateBtn">
-              解除此设备激活
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- Drag & Drop Overlay -->
     <div id="drop-overlay" class="drop-overlay" hidden>
       <div class="drop-box" data-i18n="dropOverlay">松开鼠标导入 EPUB 文件或整个文件夹</div>
@@ -474,6 +407,6 @@
     <!-- Toast Notification -->
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <script src="./app.js"></script>
+    <script type="module" src="./app.js"></script>
   </body>
 </html>

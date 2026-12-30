@@ -1,12 +1,18 @@
 // InkLeaf Offline Shell Service Worker (Network-First with Cache Fallback)
-const CACHE_NAME = 'inkleaf-shell-v4';
+const CACHE_NAME = 'inkleaf-shell-v5';
 const SHELL_ASSETS = [
   './',
   './index.html',
   './app.css',
   './app.js',
+  './lib/i18n.js',
+  './lib/zip.js',
+  './lib/epub.js',
+  './lib/db.js',
+  './lib/reader.js',
   './icon.svg',
   './manifest.webmanifest',
+  './privacy.html',
 ];
 
 self.addEventListener('install', (event) => {

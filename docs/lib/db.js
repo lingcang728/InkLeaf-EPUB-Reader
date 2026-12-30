@@ -1,0 +1,153 @@
+// Local IndexedDB (3-store split: meta / toc / files) & localStorage progress dual-write.
+
+export const DB_NAME = 'inkleaf-library-v2';
+export const DB_VERSION = 2;
+export const META_STORE = 'meta';
+export const TOC_STORE = 'toc';
+export const FILES_STORE = 'files';
+export const LOCAL_PROGRESS_PREFIX = 'inkleaf-prog:';
+
+let dbPromise = null;
+
+export function openDb() {
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(META_STORE)) {
+          db.createObjectStore(META_STORE, { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains(TOC_STORE)) {
+          db.createObjectStore(TOC_STORE, { keyPath: 'key' });
+        }
+        if (!db.objectStoreNames.contains(FILES_STORE)) {
+          db.createObjectStore(FILES_STORE, { keyPath: 'key' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  return dbPromise;
+}
+
+export function idbGet(storeName, key) {
+  return openDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).get(key);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      }),
+  );
+}
+
+export function idbGetAllMeta() {
+  return openDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(META_STORE, 'readonly');
+        const req = tx.objectStore(META_STORE).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      }),
+  );
+}
+
+export function idbPutMeta(meta) {
+  return openDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(META_STORE, 'readwrite');
+        tx.objectStore(META_STORE).put(meta);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      }),
+  );
+}
+
+export function idbSaveBook(meta, tocRecord, blob) {
+  return openDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction([META_STORE, TOC_STORE, FILES_STORE], 'readwrite');
+        tx.objectStore(META_STORE).put(meta);
+        tx.objectStore(TOC_STORE).put(tocRecord);
+        tx.objectStore(FILES_STORE).put({ key: meta.key, blob });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error);
+      }),
+  );
+}
+
+export function idbDeleteBook(key) {
+  return openDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction([META_STORE, TOC_STORE, FILES_STORE], 'readwrite');
+        tx.objectStore(META_STORE).delete(key);
+        tx.objectStore(TOC_STORE).delete(key);
+        tx.objectStore(FILES_STORE).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      }),
+  );
+}
+
+export function readLocalProgress(key) {
+  try {
+    const raw = localStorage.getItem(LOCAL_PROGRESS_PREFIX + key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLocalProgress(key, progress) {
+  try {
+    localStorage.setItem(LOCAL_PROGRESS_PREFIX + key, JSON.stringify(progress));
+  } catch {}
+}
+
+export function removeLocalProgress(key) {
+  try {
+    localStorage.removeItem(LOCAL_PROGRESS_PREFIX + key);
+  } catch {}
+}
+
+export function pickNewerProgress(a, b) {
+  if (!a) return b || null;
+  if (!b) return a;
+  return (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a;
+}
+
+export function stripLegacyHeavyMeta(meta) {
+  if (!meta) return meta;
+  const copy = { ...meta };
+  delete copy.chapters;
+  delete copy.toc;
+  return copy;
+}
+
+export function getBookPercent(meta) {
+  if (!meta || !meta.progress) return 0;
+  if (typeof meta.progress.percent === 'number') {
+    return Math.max(0, Math.min(100, Math.round(meta.progress.percent)));
+  }
+  const total = meta.chapterCount || 1;
+  const ch = meta.progress.chapterIndex || 0;
+  const ratio = meta.progress.scrollRatio || 0;
+  return Math.max(0, Math.min(100, Math.round(((ch + ratio) / total) * 100)));
+}
+
+export function sortBooksForShelf(books) {
+  return books
+    .slice()
+    .sort((a, b) => (b.updatedAt || b.addedAt || 0) - (a.updatedAt || a.addedAt || 0));
+}
