@@ -1,4 +1,5 @@
 // Single & recursive folder batch EPUB importer with streaming Blob persistence.
+import { extractFolderCategory } from './backup.js';
 import {
   META_STORE,
   idbGet,
@@ -30,7 +31,7 @@ export function createImportController({
   loadLibraryMeta,
   openBookByKey,
 }) {
-  async function importSingleBlob(blob, fileName) {
+  async function importSingleBlob(blob, fileName, folder = '') {
     const key = await computeBlobKey(blob);
     const existing = await idbGet(META_STORE, key).catch(() => null);
     const parsed = await parseEpubStructure(blob, fileName, {
@@ -40,11 +41,13 @@ export function createImportController({
 
     const now = Date.now();
     const savedProgress = pickNewerProgress(existing && existing.progress, readLocalProgress(key));
+    const resolvedFolder = folder || (existing && existing.folder) || '';
     const meta = {
       key,
       title: parsed.title,
       author: parsed.author,
       fileName,
+      folder: resolvedFolder,
       size: blob.size || 0,
       chapterCount: parsed.chapters.length,
       chapterSizes: parsed.chapters.map((c) => c.size || 1024),
@@ -247,7 +250,8 @@ export function createImportController({
         (failed ? t('batchProgressFailed', { failed }) : '');
 
       try {
-        const res = await importSingleBlob(item.file, item.name);
+        const folder = extractFolderCategory(item.relPath);
+        const res = await importSingleBlob(item.file, item.name, folder);
         if (res.existed) updated += 1;
         else added += 1;
       } catch {
@@ -293,7 +297,8 @@ export function createImportController({
       const f = epubs[0];
       try {
         showToast(t('toastParsing', { name: f.name }), 8000);
-        const res = await importSingleBlob(f, f.name);
+        const rel = f.webkitRelativePath || f._relPath || f.name;
+        const res = await importSingleBlob(f, f.name, extractFolderCategory(rel));
         await loadLibraryMeta();
         await openBookByKey(res.key);
         showToast(t('toastImported', { title: res.title }));

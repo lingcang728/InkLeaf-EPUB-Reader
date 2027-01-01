@@ -410,6 +410,61 @@ def run_tests() -> None:
             page.reload(wait_until="networkidle")
             assert not page.evaluate("() => document.documentElement.classList.contains('dark')")
 
+            # 7b. Shelf status filter (Unread -> 1 book), JSON Backup Export & Restore, Batch Delete, and Offline SW reload
+            page.click('#shelf-status-pills [data-status-filter="unread"]')
+            page.wait_for_function("() => document.querySelectorAll('#book-grid .book-card').length === 1")
+            page.click('#shelf-status-pills [data-status-filter="all"]')
+            page.wait_for_function("() => document.querySelectorAll('#book-grid .book-card').length === 3")
+
+            # Export JSON backup
+            page.click("#btn-data-shelf")
+            page.wait_for_selector("#data-modal:not([hidden])")
+            with page.expect_download() as bk_dl_info:
+                page.click("#btn-export-backup")
+            bk_dl = bk_dl_info.value
+            assert bk_dl.suggested_filename.endswith(".json")
+            bk_path = tmp_dir / "exported-backup.json"
+            bk_dl.save_as(str(bk_path))
+            bk_json = json.loads(bk_path.read_text(encoding="utf-8"))
+            assert bk_json["format"] == "inkleaf-backup" and len(bk_json["books"]) == 3
+
+            # Modify backup to inject a new note into the top (recent) book & restore it via file input
+            target_book = bk_json["books"][0]
+            expected_bm_count = len(target_book["bookmarks"]) + 1
+            target_book["bookmarks"].append({
+                "id": "bm-restored-1",
+                "chapterIndex": 0,
+                "chapterTitle": "第一章 缘起与测试",
+                "quote": "Restored backup quote",
+                "note": "Restored from JSON",
+                "createdAt": 999999,
+            })
+            bk_path.write_text(json.dumps(bk_json, ensure_ascii=False), encoding="utf-8")
+            page.set_input_files("#backup-file-input", str(bk_path))
+            page.wait_for_selector("#data-modal", state="hidden", timeout=5000)
+            page.click("#btn-recent-jump")
+            page.wait_for_selector("#jump-modal:not([hidden])")
+            assert page.text_content("#jump-bm-count").strip() == str(expected_bm_count), (
+                f"Backup restore did not merge new bookmark: expected {expected_bm_count}"
+            )
+            page.click("#btn-jump-close")
+
+            # Batch delete Book C via Manage mode
+            page.click("#btn-shelf-manage")
+            page.wait_for_selector("#shelf-manage-bar:not([hidden])")
+            page.locator("#book-grid .book-card").nth(2).locator(".card-select-cb").check()
+            page.on("dialog", lambda d: d.accept())
+            page.click("#btn-manage-delete")
+            page.wait_for_function("() => document.querySelectorAll('#book-grid .book-card').length === 2")
+
+            # Real Offline Service Worker verification
+            page.wait_for_function("async () => Boolean((await navigator.serviceWorker.ready).active)", timeout=8000)
+            ctx.set_offline(True)
+            page.reload(wait_until="domcontentloaded")
+            page.wait_for_selector("#shelf-view:not([hidden])", timeout=8000)
+            page.wait_for_function("() => document.querySelectorAll('#book-grid .book-card').length === 2")
+            ctx.set_offline(False)
+
             browser.close()
 
     httpd.shutdown()

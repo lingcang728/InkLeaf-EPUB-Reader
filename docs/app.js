@@ -1,12 +1,18 @@
 // InkLeaf Reader (墨叶阅读) — App Shell, View Lifecycle, Theme/Typography/Language & Event Wiring.
 import { buildBookNotesMarkdown } from './lib/annotations.js';
 import {
+  buildAllNotesMarkdown,
+  buildLibraryBackupPayload,
+  computeBackupMerge,
+} from './lib/backup.js';
+import {
   FILES_STORE,
   META_STORE,
   idbGet,
   idbPutMeta,
   pickNewerProgress,
   readLocalProgress,
+  writeLocalProgress,
 } from './lib/db.js';
 import { cleanText, parseEpubStructure } from './lib/epub.js';
 import { LANG_KEY, detectInitialLang, translate } from './lib/i18n.js';
@@ -37,6 +43,11 @@ const state = {
   view: 'shelf',
   books: [],
   searchQuery: '',
+  shelfStatusFilter: 'all',
+  shelfFolderFilter: '',
+  shelfSort: 'recent',
+  shelfManageMode: false,
+  selectedBookKeys: new Set(),
   shelfVisibleCount: SHELF_BATCH_SIZE,
   themeMode: readStoredChoice(THEME_KEY, ['dark', 'sepia', 'light', 'system'], 'dark'),
   fontFamily: readStoredChoice(FONT_KEY, ['sans', 'serif'], 'sans'),
@@ -71,12 +82,14 @@ const t = (key, vars) => translate(state.lang, key, vars);
 const els = {
   fileInput: document.getElementById('file-input'),
   folderInput: document.getElementById('folder-input'),
+  backupFileInput: document.getElementById('backup-file-input'),
   shelfView: document.getElementById('shelf-view'),
   readerView: document.getElementById('reader-view'),
   // Shelf
   shelfMain: document.getElementById('shelf-main'),
   brandName: document.getElementById('brand-name'),
   shelfCountPill: document.getElementById('shelf-count-pill'),
+  btnDataShelf: document.getElementById('btn-data-shelf'),
   btnLangShelf: document.getElementById('btn-lang-shelf'),
   btnFolderTrigger: document.getElementById('btn-folder-trigger'),
   btnEmptyFolder: document.getElementById('btn-empty-folder'),
@@ -94,10 +107,27 @@ const els = {
   shelfEmpty: document.getElementById('shelf-empty'),
   shelfGridSection: document.getElementById('shelf-grid-section'),
   shelfSectionTitle: document.getElementById('shelf-section-title'),
+  shelfStatusPills: document.getElementById('shelf-status-pills'),
+  shelfFolderFilter: document.getElementById('shelf-folder-filter'),
+  shelfSortSelect: document.getElementById('shelf-sort-select'),
+  btnShelfManage: document.getElementById('btn-shelf-manage'),
+  shelfManageBar: document.getElementById('shelf-manage-bar'),
+  shelfManageSummary: document.getElementById('shelf-manage-summary'),
+  btnManageSelectAll: document.getElementById('btn-manage-select-all'),
+  btnManageDelete: document.getElementById('btn-manage-delete'),
   bookGrid: document.getElementById('book-grid'),
   shelfLoadMoreWrap: document.getElementById('shelf-load-more-wrap'),
   btnLoadMore: document.getElementById('btn-load-more'),
   shelfNoMatch: document.getElementById('shelf-no-match'),
+  // Data / Backup Modal
+  dataModal: document.getElementById('data-modal'),
+  btnDataClose: document.getElementById('btn-data-close'),
+  dataStorageText: document.getElementById('data-storage-text'),
+  dataPersistText: document.getElementById('data-persist-text'),
+  btnEnablePersist: document.getElementById('btn-enable-persist'),
+  btnExportBackup: document.getElementById('btn-export-backup'),
+  btnExportAllNotes: document.getElementById('btn-export-all-notes'),
+  btnImportBackup: document.getElementById('btn-import-backup'),
   // Batch / Folder Import Modal
   batchModal: document.getElementById('batch-modal'),
   batchModalTitle: document.getElementById('batch-modal-title'),
@@ -866,10 +896,156 @@ window.addEventListener('popstate', () => {
   }
 });
 
+function formatStorageBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
+  if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+}
+
+async function refreshDataModalStorageInfo() {
+  if (!els.dataStorageText) return;
+  els.dataStorageText.textContent = t('dataStorageReading');
+  if (navigator.storage && navigator.storage.estimate) {
+    try {
+      const est = await navigator.storage.estimate();
+      els.dataStorageText.textContent = t('dataStorageUsage', {
+        used: formatStorageBytes(est.usage || 0),
+        quota: formatStorageBytes(est.quota || 0),
+      });
+    } catch {
+      els.dataStorageText.textContent = t('dataStorageUnavailable');
+    }
+  } else {
+    els.dataStorageText.textContent = t('dataStorageUnavailable');
+  }
+
+  if (navigator.storage && navigator.storage.persisted) {
+    try {
+      const persisted = await navigator.storage.persisted();
+      els.dataPersistText.textContent = persisted
+        ? t('dataPersistGranted')
+        : t('dataPersistDefault');
+      els.btnEnablePersist.hidden = persisted || !navigator.storage.persist;
+    } catch {
+      els.dataPersistText.textContent = '';
+      els.btnEnablePersist.hidden = true;
+    }
+  } else {
+    els.dataPersistText.textContent = '';
+    els.btnEnablePersist.hidden = true;
+  }
+}
+
+function openDataModal() {
+  els.dataModal.hidden = false;
+  refreshDataModalStorageInfo();
+}
+
+function closeDataModal() {
+  els.dataModal.hidden = true;
+}
+
+if (els.btnDataShelf) els.btnDataShelf.addEventListener('click', openDataModal);
+if (els.btnDataClose) els.btnDataClose.addEventListener('click', closeDataModal);
+if (els.dataModal) {
+  els.dataModal.addEventListener('click', (e) => {
+    if (e.target === els.dataModal) closeDataModal();
+  });
+}
+if (els.btnEnablePersist) {
+  els.btnEnablePersist.addEventListener('click', async () => {
+    if (!navigator.storage || !navigator.storage.persist) return;
+    const ok = await navigator.storage.persist().catch(() => false);
+    showToast(ok ? t('toastPersistGranted') : t('toastPersistDenied'), 4200);
+    refreshDataModalStorageInfo();
+  });
+}
+if (els.btnExportBackup) {
+  els.btnExportBackup.addEventListener('click', () => {
+    const payload = buildLibraryBackupPayload(state.books, {
+      themeMode: state.themeMode,
+      fontFamily: state.fontFamily,
+      fontScale: state.fontScale,
+      lineHeightMode: state.lineHeightMode,
+      pageWidthMode: state.pageWidthMode,
+      imgMode: state.imgMode,
+    });
+    const dateStr = new Date().toISOString().slice(0, 10);
+    downloadTextFile(
+      `inkleaf-backup-${dateStr}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json;charset=utf-8',
+    );
+    showToast(t('toastBackupExported', { n: state.books.length }));
+  });
+}
+if (els.btnExportAllNotes) {
+  els.btnExportAllNotes.addEventListener('click', () => {
+    const md = buildAllNotesMarkdown(state.books, state.lang);
+    if (!md) {
+      showToast(t('toastNoLibraryNotes'));
+      return;
+    }
+    const dateStr = new Date().toISOString().slice(0, 10);
+    downloadTextFile(`inkleaf-all-notes-${dateStr}.md`, md);
+    showToast(t('toastAllNotesExported'));
+  });
+}
+if (els.btnImportBackup) {
+  els.btnImportBackup.addEventListener('click', () => els.backupFileInput?.click());
+}
+if (els.backupFileInput) {
+  els.backupFileInput.addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const res = computeBackupMerge(parsed, state.books);
+      for (const rec of res.updatedBooks) {
+        await idbPutMeta(rec);
+        if (rec.progress) writeLocalProgress(rec.key, rec.progress);
+      }
+      for (const pending of res.pendingProgressEntries) {
+        writeLocalProgress(pending.key, pending.progress);
+      }
+      if (res.preferences) {
+        const p = res.preferences;
+        if (['dark', 'sepia', 'light', 'system'].includes(p.themeMode)) setThemeMode(p.themeMode);
+        if (['sans', 'serif'].includes(p.fontFamily)) setFontFamily(p.fontFamily);
+        if (typeof p.fontScale === 'number') setFontScale(p.fontScale);
+        if (['compact', 'normal', 'relaxed'].includes(p.lineHeightMode)) setLineHeightMode(p.lineHeightMode);
+        if (['narrow', 'medium', 'wide'].includes(p.pageWidthMode)) setPageWidthMode(p.pageWidthMode);
+        if (['original', 'dim', 'invert'].includes(p.imgMode)) setImgMode(p.imgMode);
+      }
+      await shelf.loadLibraryMeta();
+      closeDataModal();
+      showToast(
+        res.unmatchedBooks > 0
+          ? t('toastBackupRestoredUnmatched', {
+              matched: res.matchedBooks,
+              notes: res.addedNotes,
+              unmatched: res.unmatchedBooks,
+            })
+          : t('toastBackupRestored', {
+              matched: res.matchedBooks,
+              notes: res.addedNotes,
+            }),
+        5500,
+      );
+    } catch (err) {
+      const msg = err && err.message === 'errInvalidBackup' ? t('errInvalidBackup') : t('errInvalidBackup');
+      showToast(msg, 4500);
+    }
+  });
+}
+
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (!els.imageLightbox.hidden) return closeImageLightbox();
     if (!els.settingsPopover.hidden) return setSettingsOpen(false);
+    if (!els.dataModal.hidden) return closeDataModal();
     if (!els.bmModal.hidden) return closeBookmarkModal();
     if (!els.jumpModal.hidden) return shelf.closeJumpModal();
     if (!els.batchModal.hidden && !state.batchRunning) return importer.closeBatchModal();
@@ -881,6 +1057,7 @@ window.addEventListener('keydown', (e) => {
     !els.bmModal.hidden ||
     !els.jumpModal.hidden ||
     !els.batchModal.hidden ||
+    !els.dataModal.hidden ||
     !els.imageLightbox.hidden
   ) {
     return;

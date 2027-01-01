@@ -71,23 +71,124 @@ export function createShelfController({
 
   function getFilteredBooks() {
     const q = state.searchQuery.trim().toLowerCase();
-    if (!q) return state.books;
-    return state.books.filter(
-      (b) =>
-        (b.title || '').toLowerCase().includes(q) ||
-        (b.author || '').toLowerCase().includes(q) ||
-        (b.fileName || '').toLowerCase().includes(q),
+    const status = state.shelfStatusFilter || 'all';
+    const folder = state.shelfFolderFilter || '';
+    const sortBy = state.shelfSort || 'recent';
+
+    let list = state.books.filter((b) => {
+      if (q) {
+        const hit =
+          (b.title || '').toLowerCase().includes(q) ||
+          (b.author || '').toLowerCase().includes(q) ||
+          (b.fileName || '').toLowerCase().includes(q) ||
+          (b.folder || '').toLowerCase().includes(q);
+        if (!hit) return false;
+      }
+      if (folder && (b.folder || '') !== folder) return false;
+      if (status !== 'all') {
+        const pct = getBookPercent(b);
+        const hasProg = Boolean(b.progress);
+        if (status === 'unread' && hasProg) return false;
+        if (status === 'reading' && (!hasProg || pct >= 98)) return false;
+        if (status === 'finished' && pct < 98) return false;
+      }
+      return true;
+    });
+
+    if (sortBy === 'added') {
+      list = list.slice().sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+    } else if (sortBy === 'title') {
+      list = list
+        .slice()
+        .sort((a, b) =>
+          (a.title || '').localeCompare(b.title || '', state.lang === 'zh' ? 'zh-CN' : 'en'),
+        );
+    } else if (sortBy === 'progress') {
+      list = list.slice().sort((a, b) => getBookPercent(b) - getBookPercent(a));
+    }
+    return list;
+  }
+
+  function updateManageBar() {
+    if (!els.shelfManageBar) return;
+    const active = Boolean(state.shelfManageMode);
+    els.shelfManageBar.hidden = !active;
+    if (els.btnShelfManage) {
+      els.btnShelfManage.textContent = active ? t('btnManageDone') : t('btnManage');
+      els.btnShelfManage.classList.toggle('active', active);
+    }
+    if (!active) return;
+    const n = state.selectedBookKeys.size;
+    els.shelfManageSummary.textContent = t('manageSelected', { n });
+    els.btnManageDelete.disabled = n === 0;
+    els.btnManageDelete.textContent = t('manageDeleteBtn', { n });
+  }
+
+  function renderFolderFilterOptions() {
+    if (!els.shelfFolderFilter) return;
+    const counts = new Map();
+    for (const b of state.books) {
+      if (b.folder) counts.set(b.folder, (counts.get(b.folder) || 0) + 1);
+    }
+    const folders = Array.from(counts.keys()).sort((a, b) =>
+      a.localeCompare(b, state.lang === 'zh' ? 'zh-CN' : 'en'),
     );
+    if (!folders.length) {
+      els.shelfFolderFilter.hidden = true;
+      state.shelfFolderFilter = '';
+      return;
+    }
+    if (state.shelfFolderFilter && !counts.has(state.shelfFolderFilter)) {
+      state.shelfFolderFilter = '';
+    }
+    els.shelfFolderFilter.hidden = false;
+    els.shelfFolderFilter.innerHTML = '';
+    const optAll = document.createElement('option');
+    optAll.value = '';
+    optAll.textContent = t('folderAll');
+    els.shelfFolderFilter.appendChild(optAll);
+    for (const f of folders) {
+      const opt = document.createElement('option');
+      opt.value = f;
+      opt.textContent = `${f} (${counts.get(f)})`;
+      els.shelfFolderFilter.appendChild(opt);
+    }
+    els.shelfFolderFilter.value = state.shelfFolderFilter || '';
   }
 
   function buildBookCard(meta) {
     const card = document.createElement('article');
-    card.className = 'book-card';
+    card.className =
+      'book-card' +
+      (state.shelfManageMode && state.selectedBookKeys.has(meta.key) ? ' selected' : '');
     card.setAttribute('role', 'listitem');
 
     const top = document.createElement('div');
     top.className = 'book-card-top';
-    top.addEventListener('click', () => openBookByKey(meta.key));
+    top.addEventListener('click', () => {
+      if (state.shelfManageMode) {
+        if (state.selectedBookKeys.has(meta.key)) state.selectedBookKeys.delete(meta.key);
+        else state.selectedBookKeys.add(meta.key);
+        renderShelf();
+        return;
+      }
+      openBookByKey(meta.key);
+    });
+
+    if (state.shelfManageMode) {
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'card-select-cb';
+      cb.checked = state.selectedBookKeys.has(meta.key);
+      cb.addEventListener('click', (e) => e.stopPropagation());
+      cb.addEventListener('change', () => {
+        if (cb.checked) state.selectedBookKeys.add(meta.key);
+        else state.selectedBookKeys.delete(meta.key);
+        card.classList.toggle('selected', cb.checked);
+        updateManageBar();
+      });
+      top.appendChild(cb);
+    }
 
     const cover = document.createElement('div');
     cover.className = 'book-cover';
@@ -103,6 +204,12 @@ export function createShelfController({
     const author = document.createElement('div');
     author.className = 'book-card-author';
     author.textContent = meta.author || meta.fileName || t('cardLocalEpub');
+    if (meta.folder) {
+      const folderTag = document.createElement('span');
+      folderTag.className = 'folder-chip';
+      folderTag.textContent = meta.folder;
+      author.appendChild(folderTag);
+    }
 
     const spot = document.createElement('div');
     spot.className = 'book-card-spot';
@@ -197,6 +304,17 @@ export function createShelfController({
     els.shelfGridSection.hidden = false;
     document.title = t('docTitleShelf', { count });
 
+    renderFolderFilterOptions();
+    if (els.shelfStatusPills) {
+      els.shelfStatusPills.querySelectorAll('[data-status-filter]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.statusFilter === (state.shelfStatusFilter || 'all'));
+      });
+    }
+    if (els.shelfSortSelect) {
+      els.shelfSortSelect.value = state.shelfSort || 'recent';
+    }
+    updateManageBar();
+
     const recent = pickRecentBook(state.books);
     els.recentBanner.hidden = false;
     renderCoverInto(els.recentCover, recent.coverDataUrl, recent.title);
@@ -217,8 +335,12 @@ export function createShelfController({
     els.btnRecentJump.onclick = () => openJumpModal(recent.key);
 
     const q = state.searchQuery.trim();
+    const isFiltered =
+      Boolean(q) ||
+      (state.shelfStatusFilter && state.shelfStatusFilter !== 'all') ||
+      Boolean(state.shelfFolderFilter);
     const filtered = getFilteredBooks();
-    els.shelfSectionTitle.textContent = q
+    els.shelfSectionTitle.textContent = isFiltered
       ? t('sectionSearchResult', { shown: filtered.length, total: count })
       : t('sectionAllBooks', { count });
 
@@ -447,6 +569,66 @@ export function createShelfController({
     state.shelfVisibleCount = SHELF_BATCH_SIZE;
     renderShelf();
   });
+
+  if (els.shelfStatusPills) {
+    els.shelfStatusPills.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-status-filter]');
+      if (!btn) return;
+      state.shelfStatusFilter = btn.dataset.statusFilter || 'all';
+      state.shelfVisibleCount = SHELF_BATCH_SIZE;
+      renderShelf();
+    });
+  }
+  if (els.shelfFolderFilter) {
+    els.shelfFolderFilter.addEventListener('change', (e) => {
+      state.shelfFolderFilter = e.target.value || '';
+      state.shelfVisibleCount = SHELF_BATCH_SIZE;
+      renderShelf();
+    });
+  }
+  if (els.shelfSortSelect) {
+    els.shelfSortSelect.addEventListener('change', (e) => {
+      state.shelfSort = e.target.value || 'recent';
+      state.shelfVisibleCount = SHELF_BATCH_SIZE;
+      renderShelf();
+    });
+  }
+  if (els.btnShelfManage) {
+    els.btnShelfManage.addEventListener('click', () => {
+      state.shelfManageMode = !state.shelfManageMode;
+      state.selectedBookKeys.clear();
+      renderShelf();
+    });
+  }
+  if (els.btnManageSelectAll) {
+    els.btnManageSelectAll.addEventListener('click', () => {
+      const visible = getFilteredBooks();
+      const allSelected = visible.length > 0 && visible.every((b) => state.selectedBookKeys.has(b.key));
+      if (allSelected) {
+        for (const b of visible) state.selectedBookKeys.delete(b.key);
+      } else {
+        for (const b of visible) state.selectedBookKeys.add(b.key);
+      }
+      renderShelf();
+    });
+  }
+  if (els.btnManageDelete) {
+    els.btnManageDelete.addEventListener('click', async () => {
+      const keys = Array.from(state.selectedBookKeys);
+      if (!keys.length) return;
+      if (!window.confirm(t('toastConfirmBatchDelete', { n: keys.length }))) return;
+      for (const k of keys) {
+        try {
+          await idbDeleteBook(k);
+          removeLocalProgress(k);
+        } catch {}
+      }
+      state.selectedBookKeys.clear();
+      state.shelfManageMode = false;
+      await loadLibraryMeta();
+      showToast(t('toastBatchDeleted', { n: keys.length }));
+    });
+  }
   els.shelfMain.addEventListener(
     'scroll',
     () => {

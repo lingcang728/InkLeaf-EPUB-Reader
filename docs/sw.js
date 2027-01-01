@@ -1,5 +1,5 @@
-// InkLeaf Offline Shell Service Worker (Network-First with Cache Fallback)
-const CACHE_NAME = 'inkleaf-shell-v6';
+// InkLeaf Offline Shell Service Worker (Network-First with Safe Cache Fallback)
+const CACHE_NAME = 'inkleaf-shell-v7';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -10,10 +10,13 @@ const SHELL_ASSETS = [
   './lib/epub.js',
   './lib/db.js',
   './lib/annotations.js',
+  './lib/backup.js',
   './lib/reader.js',
   './lib/shelf.js',
   './lib/importer.js',
   './icon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
   './manifest.webmanifest',
   './privacy.html',
 ];
@@ -51,7 +54,11 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() =>
-        caches.match(req).then((cached) => cached || caches.match('./index.html')),
+        caches.match(req, { ignoreSearch: req.mode === 'navigate' }).then((cached) => {
+          if (cached) return cached;
+          if (req.mode === 'navigate') return caches.match('./index.html');
+          return Response.error();
+        }),
       ),
   );
 });
