@@ -1,8 +1,41 @@
 // On-demand Blob-sliced ZIP reader & O(1)-memory Blob fingerprinting.
+// Supports legacy GBK/GB18030 ZIP entry names when UTF-8 flag (bit 11) is unset.
 
 const EOCD_SIG = 0x06054b50;
 const CD_SIG = 0x02014b50;
 const LFH_SIG = 0x04034b50;
+
+const utf8Strict = new TextDecoder('utf-8', { fatal: true });
+const utf8Loose = new TextDecoder('utf-8');
+let gbkDecoder = null;
+try {
+  gbkDecoder = new TextDecoder('gb18030');
+} catch {
+  gbkDecoder = null;
+}
+
+/**
+ * Decodes ZIP entry name bytes. Uses UTF-8 when bit 11 is set or bytes are valid UTF-8,
+ * falling back to GB18030 for legacy Windows-zipped Chinese EPUBs.
+ */
+export function decodeZipFileName(bytes, flags = 0) {
+  if ((flags & 0x0800) !== 0) {
+    return utf8Loose.decode(bytes);
+  }
+  let hasHighBit = false;
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] >= 0x80) {
+      hasHighBit = true;
+      break;
+    }
+  }
+  if (!hasHighBit) return utf8Loose.decode(bytes);
+  try {
+    return utf8Strict.decode(bytes);
+  } catch {
+    return gbkDecoder ? gbkDecoder.decode(bytes) : utf8Loose.decode(bytes);
+  }
+}
 
 /**
  * Computes a deterministic content fingerprint from head + middle + tail slices (<= 192 KiB).
@@ -68,7 +101,6 @@ export async function parseZipFromBlob(blob, formatError) {
   const cdBuf = await blob.slice(cdOffset, cdOffset + cdSize).arrayBuffer();
   const cdBytes = new Uint8Array(cdBuf);
   const cdView = new DataView(cdBuf);
-  const dec = new TextDecoder('utf-8');
   const entries = new Map();
 
   let pos = 0;
@@ -76,8 +108,10 @@ export async function parseZipFromBlob(blob, formatError) {
     if (pos + 46 > cdBytes.byteLength || cdView.getUint32(pos, true) !== CD_SIG) {
       throw new Error(err('errCorruptZip'));
     }
+    const flags = cdView.getUint16(pos + 8, true);
     const method = cdView.getUint16(pos + 10, true);
     const compSize = cdView.getUint32(pos + 20, true);
+    const uncompSize = cdView.getUint32(pos + 24, true);
     const nameLen = cdView.getUint16(pos + 28, true);
     const extraLen = cdView.getUint16(pos + 30, true);
     const commentLen = cdView.getUint16(pos + 32, true);
@@ -85,13 +119,15 @@ export async function parseZipFromBlob(blob, formatError) {
     if (pos + 46 + nameLen > cdBytes.byteLength) {
       throw new Error(err('errCorruptZip'));
     }
-    const name = dec
-      .decode(cdBytes.subarray(pos + 46, pos + 46 + nameLen))
-      .replace(/\\/g, '/');
+    const name = decodeZipFileName(cdBytes.subarray(pos + 46, pos + 46 + nameLen), flags).replace(
+      /\\/g,
+      '/',
+    );
     entries.set(name.replace(/^\/+/, '').toLowerCase(), {
       name,
       method,
       compSize,
+      uncompSize,
       lfhOffset,
     });
     pos += 46 + nameLen + extraLen + commentLen;

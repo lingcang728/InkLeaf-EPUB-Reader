@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   cleanText,
+  decodeXmlBytes,
   guessMime,
+  hasContentDrm,
   isDangerousUrl,
   resolvePath,
   sanitizeInlineStyle,
@@ -54,6 +56,42 @@ test('sanitizeInlineStyle preserves safe typography and strips hostile colors, f
 test('cleanText collapses whitespace and truncates cleanly', () => {
   assert.equal(cleanText('  hello \n\t  world  '), 'hello world');
   assert.equal(cleanText('abcdefghij', 5), 'abcde…');
+});
+
+test('decodeXmlBytes handles UTF-8 BOM, UTF-16LE BOM, and legacy GBK Chinese bytes', () => {
+  const utf8Bom = new Uint8Array([0xef, 0xbb, 0xbf, ...Buffer.from('<p>你好</p>', 'utf8')]);
+  assert.equal(decodeXmlBytes(utf8Bom), '<p>你好</p>');
+
+  const utf16le = new Uint8Array([0xff, 0xfe, ...Buffer.from('<p>OK</p>', 'utf16le')]);
+  assert.equal(decodeXmlBytes(utf16le), '<p>OK</p>');
+
+  // Legacy GBK bytes for "<p>中文</p>" (中=D6 D0, 文=CE C4)
+  const gbk = new Uint8Array([0x3c, 0x70, 0x3e, 0xd6, 0xd0, 0xce, 0xc4, 0x3c, 0x2f, 0x70, 0x3e]);
+  assert.equal(decodeXmlBytes(gbk), '<p>中文</p>');
+});
+
+test('hasContentDrm flags encrypted XHTML chapters while ignoring standard font obfuscation', () => {
+  const fontOnly = `
+    <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
+      xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+      <enc:EncryptedData>
+        <enc:EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>
+        <enc:CipherData><enc:CipherReference URI="OEBPS/fonts/serif.otf"/></enc:CipherData>
+      </enc:EncryptedData>
+    </encryption>
+  `;
+  assert.equal(hasContentDrm(fontOnly), false);
+
+  const drmChapter = `
+    <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
+      xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+      <enc:EncryptedData>
+        <enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>
+        <enc:CipherData><enc:CipherReference URI="OEBPS/text/ch1.xhtml"/></enc:CipherData>
+      </enc:EncryptedData>
+    </encryption>
+  `;
+  assert.equal(hasContentDrm(drmChapter), true);
 });
 
 test('I18N zh and en dictionaries have identical key sets and interpolate placeholders', () => {

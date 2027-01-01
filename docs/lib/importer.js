@@ -47,6 +47,7 @@ export function createImportController({
       fileName,
       size: blob.size || 0,
       chapterCount: parsed.chapters.length,
+      chapterSizes: parsed.chapters.map((c) => c.size || 1024),
       coverDataUrl: (existing && existing.coverDataUrl) || parsed.coverDataUrl || null,
       progress: savedProgress,
       bookmarks: (existing && Array.isArray(existing.bookmarks) && existing.bookmarks) || [],

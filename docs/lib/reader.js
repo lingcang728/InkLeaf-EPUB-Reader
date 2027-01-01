@@ -1,6 +1,17 @@
-// Reader view controller: chapter rendering, responsive reflow, anchor lock, bookmarks & TOC.
-import { idbPutMeta, writeLocalProgress } from './db.js';
-import { cleanText, loadAndSanitizeChapter, resolvePath } from './epub.js';
+// Reader view controller: chapter rendering, responsive reflow, anchor lock,
+// byte-weighted progress, return stack, aux linear="no" docs, bookmarks & TOC.
+import { computeWeightedProgress, idbPutMeta, writeLocalProgress } from './db.js';
+import {
+  cleanText,
+  loadAndSanitizeChapter,
+  loadAndSanitizeEntry,
+  resolvePath,
+} from './epub.js';
+
+const INLINE_TEXT_PARENTS = new Set([
+  'P', 'SPAN', 'A', 'LI', 'TD', 'TH', 'EM', 'STRONG', 'BLOCKQUOTE',
+  'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+]);
 
 function findBlockById(root, blockId) {
   if (!blockId) return null;
@@ -13,12 +24,17 @@ export function createReaderController({
   t,
   showToast,
   createBookmarkElement,
+  onInspectMedia,
 }) {
   let lastScrollTop = 0;
   let lastWorkspaceWidth = 0;
   let autoHideLockedUntil = 0;
   let saveTimer = null;
   let scrollTimer = null;
+  let userScrolledSinceRender = false;
+  let activeFragment = '';
+  let activeAuxDoc = null;
+  let navHistory = [];
 
   function revokeChapterUrls() {
     state.chapterObjectUrls.forEach((u) => {
@@ -31,6 +47,65 @@ export function createReaderController({
 
   function resetLayoutWidth() {
     lastWorkspaceWidth = 0;
+  }
+
+  function updateReturnButton() {
+    if (!els.returnSpotBtn) return;
+    if (state.view !== 'reader' || !navHistory.length) {
+      els.returnSpotBtn.hidden = true;
+      return;
+    }
+    const top = navHistory[navHistory.length - 1];
+    els.returnSpotBtn.textContent = top.label
+      ? t('returnPrevSpotLabel', { label: cleanText(top.label, 22) })
+      : t('returnPrevSpot');
+    els.returnSpotBtn.hidden = false;
+  }
+
+  function clearNavHistory() {
+    navHistory = [];
+    activeAuxDoc = null;
+    activeFragment = '';
+    updateReturnButton();
+  }
+
+  function pushNavSnapshot() {
+    if (!state.activeBook || state.view !== 'reader') return;
+    captureAnchor();
+    const label = activeAuxDoc
+      ? activeAuxDoc.title || t('auxDocLabel')
+      : (state.activeBook.chapters[state.chapterIndex] &&
+          state.activeBook.chapters[state.chapterIndex].title) ||
+        t('fallbackChapter', { n: state.chapterIndex + 1 });
+    navHistory.push({
+      chapterIndex: state.chapterIndex,
+      auxDoc: activeAuxDoc,
+      anchor: state.anchor ? { ...state.anchor } : null,
+      scrollTop: Math.round(els.viewport.scrollTop || 0),
+      label,
+    });
+    if (navHistory.length > 20) navHistory.shift();
+    updateReturnButton();
+  }
+
+  async function returnToPreviousSpot() {
+    if (!navHistory.length || !state.activeBook) return false;
+    const prev = navHistory.pop();
+    updateReturnButton();
+    if (prev.auxDoc) {
+      await renderAuxDoc(prev.auxDoc, '', {
+        recordHistory: false,
+        anchor: prev.anchor,
+        scrollTop: prev.scrollTop,
+      });
+    } else {
+      await renderChapter(
+        prev.chapterIndex,
+        { anchor: prev.anchor, scrollTop: prev.scrollTop },
+        { recordHistory: false },
+      );
+    }
+    return true;
   }
 
   function setToolbarAutoHidden(hidden) {
@@ -75,12 +150,41 @@ export function createReaderController({
   }
 
   function computeOverallProgress() {
-    if (!state.activeBook) return { within: 0, overall: 0 };
-    const total = state.activeBook.chapters.length || 1;
-    const maxScroll = Math.max(1, els.viewport.scrollHeight - els.viewport.clientHeight);
-    const within = Math.max(0, Math.min(1, (els.viewport.scrollTop || 0) / maxScroll));
-    const overall = Math.max(0, Math.min(1, (state.chapterIndex + within) / total));
-    return { within, overall };
+    if (!state.activeBook) return { within: 0, overall: 0, remainingBytes: 0 };
+    const chapters = state.activeBook.chapters;
+    const total = chapters.length || 1;
+    const rawRange = els.viewport.scrollHeight - els.viewport.clientHeight;
+    let within = 0;
+    if (rawRange <= 8) {
+      within = state.chapterIndex >= total - 1 ? 1 : 0;
+    } else {
+      within = Math.max(0, Math.min(1, (els.viewport.scrollTop || 0) / rawRange));
+    }
+    const sizes = chapters.map((c) => c.size || 1024);
+    const { overall, remainingBytes } = computeWeightedProgress(sizes, state.chapterIndex, within);
+    return { within, overall, remainingBytes };
+  }
+
+  function formatRemainingTime(remainingBytes) {
+    if (!state.activeBook) return '';
+    if (remainingBytes <= 800) return t('remainingTimeDone');
+    const mins = Math.max(1, Math.round(remainingBytes / 1800));
+    if (mins < 60) return t('remainingTimeMin', { n: mins });
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return t('remainingTimeHour', { h, m });
+  }
+
+  function updateFooterMeta(heading) {
+    if (!els.chapterFooterMeta || !state.activeBook) return;
+    const base = heading || (activeAuxDoc ? activeAuxDoc.title : state.activeBook.chapters[state.chapterIndex]?.title) || '';
+    if (activeAuxDoc) {
+      els.chapterFooterMeta.textContent = base;
+      return;
+    }
+    const { remainingBytes } = computeOverallProgress();
+    const rem = formatRemainingTime(remainingBytes);
+    els.chapterFooterMeta.textContent = rem ? `${base} · ${rem}` : base;
   }
 
   function updateProgressBar() {
@@ -91,7 +195,7 @@ export function createReaderController({
   }
 
   function commitProgress() {
-    if (!state.activeBook || !state.activeMeta) return;
+    if (!state.activeBook || !state.activeMeta || activeAuxDoc) return;
     const { within, overall } = computeOverallProgress();
     const ch = state.activeBook.chapters[state.chapterIndex];
     const now = Date.now();
@@ -106,6 +210,7 @@ export function createReaderController({
       updatedAt: now,
     };
     state.activeMeta.progress = progress;
+    state.activeMeta.chapterSizes = state.activeBook.chapters.map((c) => c.size || 1024);
     state.activeMeta.lastReadAt = now;
     state.activeMeta.updatedAt = now;
     writeLocalProgress(state.activeMeta.key, progress);
@@ -119,7 +224,7 @@ export function createReaderController({
   }
 
   function scheduleSaveProgress() {
-    if (!state.activeMeta) return;
+    if (!state.activeMeta || activeAuxDoc) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = null;
@@ -140,13 +245,18 @@ export function createReaderController({
       : isCompact
         ? 18
         : Math.max(24, Math.round(w * 0.048));
-    const maxW = isWide ? 860 : isCompact ? w : Math.min(760, w - 24);
+
+    const widthCapMap = { narrow: 680, medium: 840, wide: 1020 };
+    const preferredMax = widthCapMap[state.pageWidthMode] || 840;
+    const maxW = isCompact ? w : Math.min(preferredMax, w - 24);
+
+    const lhBase = isWide ? 1.84 : isCompact ? 1.7 : 1.78;
+    const lhOffset =
+      state.lineHeightMode === 'compact' ? -0.2 : state.lineHeightMode === 'relaxed' ? 0.22 : 0;
+    const lineHeight = Math.max(1.45, lhBase + lhOffset);
 
     document.documentElement.style.setProperty('--reader-font-size', baseFont.toFixed(2) + 'px');
-    document.documentElement.style.setProperty(
-      '--reader-line-height',
-      isWide ? '1.84' : isCompact ? '1.7' : '1.78',
-    );
+    document.documentElement.style.setProperty('--reader-line-height', lineHeight.toFixed(2));
     document.documentElement.style.setProperty(
       '--reader-h1-scale',
       isWide ? '1.88' : isCompact ? '1.42' : '1.65',
@@ -179,6 +289,27 @@ export function createReaderController({
     els.bookmarkPanel.hidden = isToc;
   }
 
+  function updateActiveToc(chapterIdx, fragment = '') {
+    const items = Array.from(els.tocList.children);
+    let chosen = null;
+    if (fragment) {
+      chosen = items.find(
+        (el) => Number(el.dataset.chapterIndex) === chapterIdx && el.dataset.fragment === fragment,
+      );
+    }
+    if (!chosen) {
+      chosen = items.find(
+        (el) => Number(el.dataset.chapterIndex) === chapterIdx && !el.dataset.fragment,
+      );
+    }
+    if (!chosen) {
+      chosen = items.find((el) => Number(el.dataset.chapterIndex) === chapterIdx);
+    }
+    for (const el of items) {
+      el.classList.toggle('active', el === chosen);
+    }
+  }
+
   function renderReaderToc() {
     els.tocList.innerHTML = '';
     if (!state.activeBook) return;
@@ -186,17 +317,23 @@ export function createReaderController({
     for (const item of state.activeBook.toc) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'toc-item' + (item.chapterIndex === state.chapterIndex ? ' active' : '');
+      btn.className = 'toc-item';
       btn.dataset.chapterIndex = String(item.chapterIndex);
+      btn.dataset.fragment = item.fragment || '';
       btn.style.paddingLeft = 10 + (item.depth || 0) * 14 + 'px';
       btn.textContent = item.label;
       btn.addEventListener('click', () => {
-        renderChapter(item.chapterIndex, item.fragment ? { fragment: item.fragment } : null);
+        renderChapter(
+          item.chapterIndex,
+          item.fragment ? { fragment: item.fragment } : null,
+          { recordHistory: true },
+        );
         if (els.workspace.classList.contains('overlay-toc')) setTocOpen(false);
       });
       frag.appendChild(btn);
     }
     els.tocList.appendChild(frag);
+    updateActiveToc(state.chapterIndex, activeFragment);
   }
 
   function renderReaderBookmarks() {
@@ -214,10 +351,14 @@ export function createReaderController({
       els.bookmarkList.appendChild(
         createBookmarkElement(bm, {
           onOpen: () => {
-            renderChapter(bm.chapterIndex, {
-              anchor: bm.anchor || null,
-              scrollTop: bm.scrollTop || 0,
-            });
+            renderChapter(
+              bm.chapterIndex,
+              {
+                anchor: bm.anchor || null,
+                scrollTop: bm.scrollTop || 0,
+              },
+              { recordHistory: true },
+            );
             if (els.workspace.classList.contains('overlay-toc')) setTocOpen(false);
           },
           onDelete: async () => {
@@ -256,13 +397,90 @@ export function createReaderController({
     updateProgressBar();
   }
 
-  async function renderChapter(index, restore) {
+  function watchChapterMediaForReflow() {
+    const imgs = els.content.querySelectorAll('img');
+    for (const img of imgs) {
+      const onLoaded = () => {
+        if (
+          !img.classList.contains('epub-inline-media') &&
+          img.naturalHeight > 0 &&
+          img.naturalHeight <= 44 &&
+          img.naturalWidth <= 120 &&
+          img.parentElement &&
+          INLINE_TEXT_PARENTS.has(img.parentElement.tagName)
+        ) {
+          img.classList.add('epub-inline-media');
+        }
+        if (!userScrolledSinceRender && state.anchor) {
+          restoreAnchor();
+        }
+        updateProgressBar();
+      };
+      if (img.complete) onLoaded();
+      else img.addEventListener('load', onLoaded, { once: true });
+    }
+  }
+
+  async function renderAuxDoc(auxDoc, fragment = '', opts = {}) {
+    if (!state.activeBook || !auxDoc) return;
+    if (opts.recordHistory !== false) pushNavSnapshot();
+
+    const book = state.activeBook;
+    const seq = ++state.chapterRenderSeq;
+    const { html, heading, objectUrls } = await loadAndSanitizeEntry(
+      book,
+      auxDoc.href,
+      'aux',
+      auxDoc.title || t('auxDocLabel'),
+      t,
+    );
+    if (seq !== state.chapterRenderSeq || state.activeBook !== book) {
+      objectUrls.forEach((u) => URL.revokeObjectURL(u));
+      return;
+    }
+
+    revokeChapterUrls();
+    state.chapterObjectUrls = objectUrls;
+    activeAuxDoc = auxDoc;
+    activeFragment = fragment || '';
+    userScrolledSinceRender = false;
+
+    els.content.innerHTML = html;
+    els.viewport.scrollTop = 0;
+    els.chapterCounter.textContent = t('auxDocLabel');
+    els.btnPrev.disabled = true;
+    els.btnFooterPrev.disabled = true;
+    els.btnNext.disabled = true;
+    els.btnFooterNext.disabled = true;
+    updateFooterMeta(heading || auxDoc.title);
+    watchChapterMediaForReflow();
+
+    if (fragment || opts.anchor || opts.scrollTop) {
+      state.pendingFragment = fragment || null;
+      state.anchor = opts.anchor || null;
+      state.pendingScrollTop = opts.scrollTop || 0;
+      requestAnimationFrame(applyRestorePosition);
+    } else {
+      state.pendingFragment = null;
+      state.pendingScrollTop = 0;
+      state.anchor = null;
+    }
+    setToolbarAutoHidden(false);
+    lastScrollTop = els.viewport.scrollTop;
+    updateReturnButton();
+  }
+
+  async function renderChapter(index, restore, opts = {}) {
     if (!state.activeBook) return;
     const book = state.activeBook;
     const chapters = book.chapters;
     const clampedIdx = Math.max(0, Math.min(chapters.length - 1, index));
-    const seq = ++state.chapterRenderSeq;
 
+    if (opts.recordHistory && (activeAuxDoc || clampedIdx !== state.chapterIndex || (restore && restore.fragment))) {
+      pushNavSnapshot();
+    }
+
+    const seq = ++state.chapterRenderSeq;
     const { html, heading, upgradedTitle, objectUrls } = await loadAndSanitizeChapter(
       book,
       clampedIdx,
@@ -276,6 +494,9 @@ export function createReaderController({
     revokeChapterUrls();
     state.chapterObjectUrls = objectUrls;
     state.chapterIndex = clampedIdx;
+    activeAuxDoc = null;
+    activeFragment = (restore && restore.fragment) || '';
+    userScrolledSinceRender = false;
 
     if (upgradedTitle) {
       for (const item of book.toc) {
@@ -290,31 +511,34 @@ export function createReaderController({
     els.viewport.scrollTop = 0;
 
     els.chapterCounter.textContent = clampedIdx + 1 + ' / ' + chapters.length;
-    els.chapterFooterMeta.textContent = heading || chapters[clampedIdx].title;
     els.btnPrev.disabled = clampedIdx <= 0;
     els.btnFooterPrev.disabled = clampedIdx <= 0;
     els.btnNext.disabled = clampedIdx >= chapters.length - 1;
     els.btnFooterNext.disabled = clampedIdx >= chapters.length - 1;
 
-    Array.from(els.tocList.children).forEach((el) => {
-      el.classList.toggle('active', Number(el.dataset.chapterIndex) === clampedIdx);
-    });
+    updateActiveToc(clampedIdx, activeFragment);
+    watchChapterMediaForReflow();
 
     if (restore && (restore.fragment || restore.anchor || restore.scrollTop)) {
       state.pendingFragment = restore.fragment || null;
       state.anchor = restore.anchor || null;
       state.pendingScrollTop = restore.scrollTop || 0;
-      requestAnimationFrame(applyRestorePosition);
+      requestAnimationFrame(() => {
+        applyRestorePosition();
+        updateFooterMeta(heading || chapters[clampedIdx].title);
+      });
     } else {
       state.pendingFragment = null;
       state.pendingScrollTop = 0;
       state.anchor = null;
       captureAnchor();
+      updateFooterMeta(heading || chapters[clampedIdx].title);
     }
 
     setToolbarAutoHidden(false);
     lastScrollTop = els.viewport.scrollTop;
     updateProgressBar();
+    updateReturnButton();
     scheduleSaveProgress();
   }
 
@@ -354,34 +578,59 @@ export function createReaderController({
     };
   }
 
-  // Internal chapter links
+  // Internal chapter links, footnote links (including linear="no"), and image inspection
   els.content.addEventListener('click', (e) => {
     const link = e.target.closest('a[href]');
-    if (!link || !state.activeBook) return;
-    const href = (link.getAttribute('href') || '').trim();
-    if (!href) return;
-    if (/^https?:\/\//i.test(href)) {
-      link.setAttribute('target', '_blank');
-      link.setAttribute('rel', 'noopener noreferrer');
+    if (link && state.activeBook) {
+      const href = (link.getAttribute('href') || '').trim();
+      if (!href) return;
+      if (/^https?:\/\//i.test(href)) {
+        link.setAttribute('target', '_blank');
+        link.setAttribute('rel', 'noopener noreferrer');
+        return;
+      }
+      e.preventDefault();
+      if (href.startsWith('#')) {
+        const id = href.slice(1);
+        const target =
+          els.content.querySelector('#' + CSS.escape(id)) ||
+          els.content.querySelector('[name="' + CSS.escape(id) + '"]');
+        if (target) {
+          pushNavSnapshot();
+          activeFragment = id;
+          updateActiveToc(state.chapterIndex, id);
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        return;
+      }
+      const [rawPath, fragment] = href.split('#');
+      const currentHref = activeAuxDoc
+        ? activeAuxDoc.href
+        : state.activeBook.chapters[state.chapterIndex].href;
+      const resolved = resolvePath(currentHref, rawPath).toLowerCase();
+      const targetIdx = state.activeBook.chapters.findIndex(
+        (c) => c.href.toLowerCase() === resolved,
+      );
+      if (targetIdx !== -1) {
+        renderChapter(targetIdx, fragment ? { fragment } : null, { recordHistory: true });
+        return;
+      }
+      if (state.activeBook.auxDocs && state.activeBook.auxDocs.has(resolved)) {
+        renderAuxDoc(state.activeBook.auxDocs.get(resolved), fragment || '', {
+          recordHistory: true,
+        });
+      }
       return;
     }
-    e.preventDefault();
-    if (href.startsWith('#')) {
-      const id = href.slice(1);
-      const target =
-        els.content.querySelector('#' + CSS.escape(id)) ||
-        els.content.querySelector('[name="' + CSS.escape(id) + '"]');
-      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return;
-    }
-    const [rawPath, fragment] = href.split('#');
-    const currentHref = state.activeBook.chapters[state.chapterIndex].href;
-    const resolved = resolvePath(currentHref, rawPath).toLowerCase();
-    const targetIdx = state.activeBook.chapters.findIndex(
-      (c) => c.href.toLowerCase() === resolved,
-    );
-    if (targetIdx !== -1) {
-      renderChapter(targetIdx, fragment ? { fragment } : null);
+
+    // Click on non-inline image or SVG diagram to inspect in lightbox
+    if (onInspectMedia) {
+      const sel = window.getSelection();
+      if (sel && sel.toString().trim()) return;
+      const media = e.target.closest('img:not(.epub-inline-media), svg:not(.epub-inline-media)');
+      if (media && els.content.contains(media)) {
+        onInspectMedia(media);
+      }
     }
   });
 
@@ -390,6 +639,7 @@ export function createReaderController({
     'scroll',
     () => {
       if (state.view !== 'reader') return;
+      userScrolledSinceRender = true;
       updateProgressBar();
       const top = els.viewport.scrollTop;
       if (Date.now() < autoHideLockedUntil) {
@@ -410,11 +660,18 @@ export function createReaderController({
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => {
         captureAnchor();
+        updateFooterMeta();
         scheduleSaveProgress();
       }, 80);
     },
     { passive: true },
   );
+
+  if (els.returnSpotBtn) {
+    els.returnSpotBtn.addEventListener('click', () => {
+      returnToPreviousSpot();
+    });
+  }
 
   window.addEventListener('pagehide', saveProgressNow);
   document.addEventListener('visibilitychange', () => {
@@ -439,6 +696,11 @@ export function createReaderController({
   return {
     revokeChapterUrls,
     resetLayoutWidth,
+    clearNavHistory,
+    returnToPreviousSpot,
+    hasNavHistory: () => navHistory.length > 0,
+    updateReturnButton,
+    updateFooterMeta,
     captureAnchor,
     saveProgressNow,
     scheduleSaveProgress,

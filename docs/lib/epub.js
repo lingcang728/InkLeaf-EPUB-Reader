@@ -1,9 +1,15 @@
-// EPUB structure parser, cover thumbnailer, and XHTML-safe native-DOM chapter sanitizer.
+// EPUB structure parser, legacy encoding decoder, DRM detector, cover thumbnailer,
+// and XHTML-safe native-DOM chapter sanitizer.
 import { parseZipFromBlob } from './zip.js';
 
 const COVER_MAX_WIDTH = 160;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
+
+const FONT_OBFUSCATION_ALGS = new Set([
+  'http://www.idpf.org/2008/embedding',
+  'http://ns.adobe.com/pdf/enc#rc',
+]);
 
 const ALLOWED_INLINE_STYLE_PROPS = new Set([
   'text-align',
@@ -56,10 +62,89 @@ const STRIPPED_ATTRS = new Set([
 
 const URL_ATTRS = new Set(['href', 'xlink:href', 'src', 'poster', 'data']);
 
+const BLOCK_TAGS = new Set([
+  'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+  'P', 'BLOCKQUOTE', 'PRE', 'UL', 'OL', 'FIGURE', 'TABLE',
+]);
+
+const CONTAINER_BLOCK_TAGS = new Set([
+  ...BLOCK_TAGS,
+  'DIV', 'SECTION', 'ARTICLE', 'ASIDE', 'HEADER', 'FOOTER', 'NAV', 'MAIN', 'DL', 'HR',
+]);
+
+const INLINE_PARENT_TAGS = new Set([
+  'P', 'SPAN', 'A', 'LI', 'TD', 'TH', 'EM', 'STRONG', 'B', 'I', 'U',
+  'SUP', 'SUB', 'SMALL', 'CITE', 'Q', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+]);
+
 export function cleanText(str, maxLen) {
   const s = String(str || '').replace(/\s+/g, ' ').trim();
   if (!maxLen || s.length <= maxLen) return s;
   return s.slice(0, maxLen).trim() + '…';
+}
+
+/**
+ * Decodes XML / XHTML bytes supporting UTF-8, UTF-16 BOM, declared XML/HTML charset,
+ * and GB18030 fallback for legacy Chinese EPUBs.
+ */
+export function decodeXmlBytes(bytes) {
+  if (!bytes || !bytes.byteLength) return '';
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+
+  if (u8.length >= 3 && u8[0] === 0xef && u8[1] === 0xbb && u8[2] === 0xbf) {
+    return new TextDecoder('utf-8').decode(u8.subarray(3));
+  }
+  if (u8.length >= 2 && u8[0] === 0xff && u8[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(u8.subarray(2));
+  }
+  if (u8.length >= 2 && u8[0] === 0xfe && u8[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(u8.subarray(2));
+  }
+
+  let head = '';
+  const probeLen = Math.min(u8.length, 512);
+  for (let i = 0; i < probeLen; i++) {
+    head += u8[i] < 128 ? String.fromCharCode(u8[i]) : ' ';
+  }
+  const encMatch =
+    head.match(/<\?xml[^>]*encoding=["']([^"']+)["']/i) ||
+    head.match(/charset=["']?\s*([a-z0-9._-]+)/i);
+  const declared = encMatch ? encMatch[1].trim().toLowerCase() : '';
+  if (declared && declared !== 'utf-8' && declared !== 'utf8') {
+    try {
+      return new TextDecoder(declared).decode(u8);
+    } catch {}
+  }
+
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(u8);
+  } catch {
+    try {
+      return new TextDecoder('gb18030').decode(u8);
+    } catch {
+      return new TextDecoder('utf-8').decode(u8);
+    }
+  }
+}
+
+/**
+ * Inspects META-INF/encryption.xml content and returns true if book content (non-font)
+ * is encrypted with DRM (ignores standard IDPF/Adobe font obfuscation).
+ */
+export function hasContentDrm(encryptionXml) {
+  if (!encryptionXml || !/EncryptedData/i.test(encryptionXml)) return false;
+  const blocks = encryptionXml.match(/<(?:\w+:)?EncryptedData\b[\s\S]*?<\/(?:\w+:)?EncryptedData>/gi);
+  if (!blocks || !blocks.length) return false;
+  for (const block of blocks) {
+    const algMatch = block.match(/EncryptionMethod[^>]*Algorithm=["']([^"']+)["']/i);
+    const uriMatch = block.match(/CipherReference[^>]*URI=["']([^"']+)["']/i);
+    const alg = (algMatch ? algMatch[1] : '').trim().toLowerCase();
+    const uri = (uriMatch ? uriMatch[1] : '').trim().toLowerCase();
+    const isFontFile = /\.(ttf|otf|woff2?|eot)$/i.test(uri);
+    if (FONT_OBFUSCATION_ALGS.has(alg) && isFontFile) continue;
+    return true;
+  }
+  return false;
 }
 
 export function resolvePath(base, rel) {
@@ -269,13 +354,17 @@ async function createCoverThumbnail(bytes, mime) {
 
 export async function parseEpubStructure(blob, fallbackName, { extractCover = false, t } = {}) {
   const tr = t || ((k) => k);
-  const dec = new TextDecoder('utf-8');
   const zip = await parseZipFromBlob(blob, tr);
+
+  const encBytes = await zip.readEntry('META-INF/encryption.xml');
+  if (encBytes && hasContentDrm(decodeXmlBytes(encBytes))) {
+    throw new Error(tr('errDrmProtected'));
+  }
 
   const containerBytes = await zip.readEntry('META-INF/container.xml');
   let opfPath = null;
   if (containerBytes) {
-    const cDoc = new DOMParser().parseFromString(dec.decode(containerBytes), 'application/xml');
+    const cDoc = new DOMParser().parseFromString(decodeXmlBytes(containerBytes), 'application/xml');
     opfPath = cDoc.querySelector('rootfile')?.getAttribute('full-path');
   }
   if (!opfPath) {
@@ -290,7 +379,7 @@ export async function parseEpubStructure(blob, fallbackName, { extractCover = fa
 
   const opfBytes = await zip.readEntry(opfPath);
   if (!opfBytes) throw new Error(tr('errUnreadableOpf'));
-  const opfDoc = new DOMParser().parseFromString(dec.decode(opfBytes), 'application/xml');
+  const opfDoc = new DOMParser().parseFromString(decodeXmlBytes(opfBytes), 'application/xml');
 
   const titleNode =
     opfDoc.getElementsByTagNameNS('*', 'title')[0] || opfDoc.querySelector('title');
@@ -325,7 +414,10 @@ export async function parseEpubStructure(blob, fallbackName, { extractCover = fa
     if (isImage && href) {
       const full = resolvePath(opfPath, href);
       imageMap.set(full.toLowerCase(), { fullPath: full, mime: mt || guessMime(full) });
-      if (props.includes('cover-image') || (coverMetaId && id === coverMetaId)) {
+      if (
+        props.includes('cover-image') ||
+        (coverMetaId && (id === coverMetaId || href === coverMetaId || full.endsWith('/' + coverMetaId)))
+      ) {
         coverItem = { fullPath: full, mime: mt || guessMime(full) };
       } else if (!coverItem && /cover/i.test(id + ' ' + href)) {
         coverItem = { fullPath: full, mime: mt || guessMime(full) };
@@ -341,33 +433,54 @@ export async function parseEpubStructure(blob, fallbackName, { extractCover = fa
     }
   }
 
-  const spineRefs = Array.from(opfDoc.getElementsByTagNameNS('*', 'itemref'))
+  const allSpineItemRefs = Array.from(opfDoc.getElementsByTagNameNS('*', 'itemref'));
+  const linearRefs = allSpineItemRefs
     .filter((r) => r.getAttribute('linear') !== 'no')
+    .map((r) => manifest.get(r.getAttribute('idref')))
+    .filter(Boolean);
+  const nonLinearRefs = allSpineItemRefs
+    .filter((r) => r.getAttribute('linear') === 'no')
     .map((r) => manifest.get(r.getAttribute('idref')))
     .filter(Boolean);
 
   const orderedItems =
-    spineRefs.length > 0
-      ? spineRefs
-      : Array.from(manifest.values()).filter(
-          (item) => /xhtml|html/i.test(item.mt) || /\.(x?html?|htm)$/i.test(item.href),
-        );
+    linearRefs.length > 0
+      ? linearRefs
+      : nonLinearRefs.length > 0
+        ? nonLinearRefs
+        : Array.from(manifest.values()).filter(
+            (item) => /xhtml|html/i.test(item.mt) || /\.(x?html?|htm)$/i.test(item.href),
+          );
 
   const chapters = [];
   const pathToChapterIdx = new Map();
   for (const item of orderedItems) {
     const full = resolvePath(opfPath, item.href);
     const lower = full.toLowerCase();
-    if (!zip.entries.has(lower)) continue;
+    const zipEntry = zip.entries.get(lower);
+    if (!zipEntry) continue;
     const idx = chapters.length;
     pathToChapterIdx.set(lower, idx);
     chapters.push({
       title: tr('fallbackSection', { n: idx + 1 }),
       href: full,
+      size: Math.max(256, zipEntry.uncompSize || zipEntry.compSize || 1024),
       isGeneric: true,
     });
   }
   if (!chapters.length) throw new Error(tr('errNoChapters'));
+
+  // Keep non-linear spine docs & extra HTML manifest items accessible for footnote/appendix links
+  const auxDocs = new Map();
+  for (const item of manifest.values()) {
+    const isHtml = /xhtml|html/i.test(item.mt) || /\.(x?html?|htm)$/i.test(item.href);
+    if (!isHtml) continue;
+    const full = resolvePath(opfPath, item.href);
+    const lower = full.toLowerCase();
+    if (!pathToChapterIdx.has(lower) && zip.entries.has(lower)) {
+      auxDocs.set(lower, { title: item.id || full.split('/').pop() || 'Note', href: full });
+    }
+  }
 
   let rawToc = [];
   let tocBasePath = opfPath;
@@ -376,7 +489,7 @@ export async function parseEpubStructure(blob, fallbackName, { extractCover = fa
     const navBytes = await zip.readEntry(fullNav);
     if (navBytes) {
       tocBasePath = fullNav;
-      rawToc = parseNavTocXml(dec.decode(navBytes));
+      rawToc = parseNavTocXml(decodeXmlBytes(navBytes));
     }
   }
   if (!rawToc.length && ncxId && manifest.has(ncxId)) {
@@ -384,7 +497,7 @@ export async function parseEpubStructure(blob, fallbackName, { extractCover = fa
     const ncxBytes = await zip.readEntry(fullNcx);
     if (ncxBytes) {
       tocBasePath = fullNcx;
-      rawToc = parseNcxTocXml(dec.decode(ncxBytes));
+      rawToc = parseNcxTocXml(decodeXmlBytes(ncxBytes));
     }
   }
 
@@ -414,7 +527,8 @@ export async function parseEpubStructure(blob, fallbackName, { extractCover = fa
   return {
     title,
     author,
-    chapters: chapters.map(({ title: ct, href }) => ({ title: ct, href })),
+    chapters: chapters.map(({ title: ct, href, size }) => ({ title: ct, href, size })),
+    auxDocs,
     toc,
     coverDataUrl,
     imageMap,
@@ -422,14 +536,67 @@ export async function parseEpubStructure(blob, fallbackName, { extractCover = fa
   };
 }
 
-export async function loadAndSanitizeChapter(book, chapterIdx, t) {
-  const tr = t || ((k) => k);
-  const ch = book.chapters[chapterIdx];
-  const rawBytes = await book.zip.readEntry(ch.href);
-  if (!rawBytes) {
-    return { html: '<p>' + tr('fallbackEmptyChapter') + '</p>', heading: ch.title, objectUrls: [] };
+function isInlineMediaCandidate(el) {
+  const parent = el.parentElement;
+  if (!parent || !INLINE_PARENT_TAGS.has(parent.tagName)) return false;
+
+  // Check if parent has non-whitespace sibling text alongside the media element
+  for (const node of Array.from(parent.childNodes)) {
+    if (node === el) continue;
+    if (node.nodeType === 3 && /\S/.test(node.nodeValue || '')) return true;
+    if (node.nodeType === 1 && !['BR', 'IMG', 'SVG'].includes(node.tagName)) {
+      if (/\S/.test(node.textContent || '')) return true;
+    }
   }
-  const raw = new TextDecoder('utf-8').decode(rawBytes);
+
+  const w = parseFloat(el.getAttribute('width') || '');
+  const h = parseFloat(el.getAttribute('height') || '');
+  if ((w > 0 && w <= 48) || (h > 0 && h <= 44)) return true;
+
+  const cls = String(el.getAttribute('class') || '');
+  if (/\b(inline|glyph|char|icon|emoji|math|formula|eqn)\b/i.test(cls)) return true;
+  return false;
+}
+
+function shouldDarkAdaptSvg(svgEl) {
+  // Ignore embedded raster cover wrappers (`<svg><image .../></svg>`)
+  if (svgEl.querySelector('image')) return false;
+  const serialized = svgEl.outerHTML || '';
+  const hasDarkInk =
+    /(?:stroke|fill)=["'](?:#0{3,6}|#1[0-9a-f]{5}|#2[0-9a-f]{5}|#3[0-9a-f]{5}|black|rgb\(\s*0\s*,\s*0\s*,\s*0\s*\))["']/i.test(
+      serialized,
+    ) ||
+    !/(?:stroke|fill)=/i.test(serialized);
+  const hasLightBackdrop = /<rect[^>]*fill=["'](?:#f{3,6}|#e[0-9a-f]{5}|white|rgb\(\s*255)/i.test(
+    serialized,
+  );
+  return hasDarkInk && !hasLightBackdrop;
+}
+
+function hasChildBlockElement(el) {
+  for (const child of Array.from(el.children)) {
+    if (CONTAINER_BLOCK_TAGS.has(child.tagName)) return true;
+    if (hasChildBlockElement(child)) return true;
+  }
+  return false;
+}
+
+/**
+ * Sanitizes an EPUB XHTML entry (either a linear chapter or an auxiliary non-linear doc)
+ * into clean native HTML ready for direct top-level DOM rendering.
+ */
+export async function loadAndSanitizeEntry(book, entryHref, blockPrefix, fallbackTitle, t) {
+  const tr = t || ((k) => k);
+  const rawBytes = await book.zip.readEntry(entryHref);
+  if (!rawBytes) {
+    return {
+      html: '<p>' + tr('fallbackEmptyChapter') + '</p>',
+      heading: fallbackTitle,
+      upgradedTitle: false,
+      objectUrls: [],
+    };
+  }
+  const raw = decodeXmlBytes(rawBytes);
   const doc = parseChapterToHtmlDoc(raw);
 
   // Strip dangerous elements (handles both HTML and SVG mixed-case local names)
@@ -446,7 +613,7 @@ export async function loadAndSanitizeChapter(book, chapterIdx, t) {
       ? el.getAttribute('xlink:href') || el.getAttribute('href')
       : el.getAttribute('src');
     if (!attrVal || /^(https?:|data:|blob:)/i.test(attrVal)) return;
-    const resolved = resolvePath(ch.href, attrVal).toLowerCase();
+    const resolved = resolvePath(entryHref, attrVal).toLowerCase();
     if (book.imageMap.has(resolved) || book.zip.entries.has(resolved)) {
       if (!neededImgs.has(resolved)) neededImgs.set(resolved, []);
       neededImgs.get(resolved).push({ el, isSvgImage });
@@ -474,10 +641,6 @@ export async function loadAndSanitizeChapter(book, chapterIdx, t) {
   }
 
   let blockId = 0;
-  const blockTags = new Set([
-    'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
-    'P', 'BLOCKQUOTE', 'PRE', 'UL', 'OL', 'FIGURE', 'TABLE',
-  ]);
   doc.body.querySelectorAll('*').forEach((el) => {
     const tagLower = (el.localName || el.tagName || '').toLowerCase();
     for (const attr of Array.from(el.attributes)) {
@@ -497,15 +660,42 @@ export async function loadAndSanitizeChapter(book, chapterIdx, t) {
         }
       }
     }
-    if (blockTags.has(el.tagName)) {
-      el.setAttribute('data-block-id', 'ch' + chapterIdx + '-b' + blockId++);
+
+    if (tagLower === 'img' || tagLower === 'svg') {
+      if (isInlineMediaCandidate(el)) {
+        el.classList.add('epub-inline-media');
+      }
+      if (tagLower === 'svg' && shouldDarkAdaptSvg(el)) {
+        el.classList.add('epub-dark-adapt');
+      }
+    }
+
+    if (BLOCK_TAGS.has(el.tagName)) {
+      el.setAttribute('data-block-id', blockPrefix + '-b' + blockId++);
     }
   });
 
+  // Fallback for DIV-based chapters (common in converted / web-novel EPUBs):
+  // assign anchor IDs to leaf text DIVs not inside an already-tagged block.
+  doc.body.querySelectorAll('div, section, article').forEach((el) => {
+    if (el.hasAttribute('data-block-id')) return;
+    if (el.closest('[data-block-id]')) return;
+    if (hasChildBlockElement(el)) return;
+    if (!/\S/.test(el.textContent || '') && !el.querySelector('img, svg')) return;
+    el.setAttribute('data-block-id', blockPrefix + '-b' + blockId++);
+    if (el.tagName === 'DIV') el.classList.add('epub-div-para');
+  });
+
   const heading = cleanText(doc.body.querySelector('h1,h2,h3')?.textContent, 120);
-  const upgradedTitle = Boolean(heading && /^(第 \d+ 节|Section \d+)$/.test(ch.title));
-  if (upgradedTitle) {
-    ch.title = heading;
+  const upgradedTitle = Boolean(heading && /^(第 \d+ 节|Section \d+)$/.test(fallbackTitle));
+  return { html: doc.body.innerHTML, heading: heading || fallbackTitle, upgradedTitle, objectUrls };
+}
+
+export async function loadAndSanitizeChapter(book, chapterIdx, t) {
+  const ch = book.chapters[chapterIdx];
+  const res = await loadAndSanitizeEntry(book, ch.href, 'ch' + chapterIdx, ch.title, t);
+  if (res.upgradedTitle) {
+    ch.title = res.heading;
   }
-  return { html: doc.body.innerHTML, heading: heading || ch.title, upgradedTitle, objectUrls };
+  return res;
 }

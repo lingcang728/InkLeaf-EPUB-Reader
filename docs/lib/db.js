@@ -121,16 +121,66 @@ export function removeLocalProgress(key) {
   } catch {}
 }
 
+export function pruneOrphanLocalProgress(validKeys) {
+  try {
+    const valid = new Set(validKeys || []);
+    const toRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(LOCAL_PROGRESS_PREFIX)) {
+        const bookKey = k.slice(LOCAL_PROGRESS_PREFIX.length);
+        if (!valid.has(bookKey)) toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) localStorage.removeItem(k);
+  } catch {}
+}
+
 export function pickNewerProgress(a, b) {
   if (!a) return b || null;
   if (!b) return a;
   return (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a;
 }
 
+/**
+ * Computes byte-weighted reading progress across chapters so short front-matter
+ * pages (cover, copyright, TOC) do not distort the overall percentage.
+ */
+export function computeWeightedProgress(chapterSizes, chapterIndex, withinRatio = 0) {
+  const ratio = Math.max(0, Math.min(1, Number(withinRatio) || 0));
+  if (!Array.isArray(chapterSizes) || !chapterSizes.length) {
+    return { overall: ratio, remainingBytes: 0, totalBytes: 0 };
+  }
+  const idx = Math.max(0, Math.min(chapterSizes.length - 1, chapterIndex || 0));
+  let totalBytes = 0;
+  let beforeBytes = 0;
+  for (let i = 0; i < chapterSizes.length; i++) {
+    const w = Math.max(256, Number(chapterSizes[i]) || 1024);
+    if (i < idx) beforeBytes += w;
+    totalBytes += w;
+  }
+  const currentWeight = Math.max(256, Number(chapterSizes[idx]) || 1024);
+  const doneBytes = beforeBytes + currentWeight * ratio;
+  const overall = totalBytes > 0 ? Math.max(0, Math.min(1, doneBytes / totalBytes)) : 0;
+  return {
+    overall,
+    remainingBytes: Math.max(0, Math.round(totalBytes - doneBytes)),
+    totalBytes,
+  };
+}
+
 export function getBookPercent(meta) {
   if (!meta || !meta.progress) return 0;
   if (typeof meta.progress.percent === 'number') {
     return Math.max(0, Math.min(100, Math.round(meta.progress.percent)));
+  }
+  if (Array.isArray(meta.chapterSizes) && meta.chapterSizes.length) {
+    const { overall } = computeWeightedProgress(
+      meta.chapterSizes,
+      meta.progress.chapterIndex || 0,
+      meta.progress.scrollRatio || 0,
+    );
+    return Math.max(0, Math.min(100, Math.round(overall * 100)));
   }
   const total = meta.chapterCount || 1;
   const ch = meta.progress.chapterIndex || 0;

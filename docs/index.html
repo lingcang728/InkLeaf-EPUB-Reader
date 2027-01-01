@@ -16,9 +16,11 @@
         try {
           var mode = localStorage.getItem('inkleaf-theme') || 'dark';
           var sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var isDark = mode === 'dark' ? true : mode === 'light' ? false : sysDark;
-          document.documentElement.classList.toggle('dark', isDark);
-          document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+          var resolved = mode === 'system' ? (sysDark ? 'dark' : 'light') : mode;
+          if (resolved !== 'dark' && resolved !== 'sepia' && resolved !== 'light') resolved = 'dark';
+          document.documentElement.dataset.theme = resolved;
+          document.documentElement.classList.toggle('dark', resolved === 'dark');
+          document.documentElement.style.colorScheme = resolved === 'dark' ? 'dark' : 'light';
         } catch (e) {}
       })();
     </script>
@@ -193,14 +195,6 @@
           <button id="btn-next" class="icon-btn" type="button" data-i18n-title="btnNextTitle" title="下一章 (→)" aria-label="Next chapter">
             ›
           </button>
-          <span class="sep"></span>
-          <button id="btn-zoom-out" class="icon-btn" type="button" data-i18n-title="btnZoomOutTitle" title="缩小字号" aria-label="Decrease font size">
-            −
-          </button>
-          <span id="zoom-label" class="counter">100%</span>
-          <button id="btn-zoom-in" class="icon-btn" type="button" data-i18n-title="btnZoomInTitle" title="放大字号" aria-label="Increase font size">
-            +
-          </button>
         </div>
 
         <div class="tb-right">
@@ -216,13 +210,15 @@
             <span class="bm-label" data-i18n="btnAddBookmarkLabel">标记位置</span>
           </button>
           <button
-            id="btn-font-reader"
-            class="text-btn font-btn"
+            id="btn-reader-settings"
+            class="text-btn settings-btn"
             type="button"
-            data-i18n-title="fontToggleTitle"
-            title="切换无衬线 / 衬线字体"
+            aria-haspopup="true"
+            aria-expanded="false"
+            data-i18n-title="btnSettingsTitle"
+            title="排版、主题与深色图表设置"
           >
-            黑体
+            Aa
           </button>
           <button
             id="btn-lang-reader"
@@ -233,15 +229,63 @@
           >
             EN
           </button>
-          <button
-            id="btn-theme-reader"
-            class="text-btn"
-            type="button"
-            data-i18n-title="themeTitle"
-            title="切换深色 / 跟随系统 / 浅色"
-          >
-            深色
-          </button>
+        </div>
+
+        <!-- Reader Typography & Appearance Popover -->
+        <div id="settings-popover" class="settings-popover" hidden role="dialog" aria-label="Reading Settings">
+          <div class="setting-group">
+            <div class="setting-label" data-i18n="settingsTheme">外观主题</div>
+            <div class="seg-row">
+              <button type="button" class="seg-btn" data-theme-choice="dark" data-i18n="themeDark">深色</button>
+              <button type="button" class="seg-btn" data-theme-choice="sepia" data-i18n="themeSepia">暖纸</button>
+              <button type="button" class="seg-btn" data-theme-choice="light" data-i18n="themeLight">浅色</button>
+              <button type="button" class="seg-btn" data-theme-choice="system" data-i18n="themeSystem">系统</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label" data-i18n="settingsFont">正文字体</div>
+            <div class="seg-row">
+              <button id="btn-font-sans" type="button" class="seg-btn" data-font-choice="sans" data-i18n="fontSans">黑体</button>
+              <button id="btn-font-serif" type="button" class="seg-btn" data-font-choice="serif" data-i18n="fontSerif">宋体</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label" data-i18n="settingsSize">全局字号</div>
+            <div class="zoom-row">
+              <button id="btn-zoom-out" class="secondary-btn small-pad" type="button" data-i18n-title="btnZoomOutTitle" aria-label="Decrease font size">A−</button>
+              <span id="zoom-label" class="counter zoom-value">100%</span>
+              <button id="btn-zoom-in" class="secondary-btn small-pad" type="button" data-i18n-title="btnZoomInTitle" aria-label="Increase font size">A+</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label" data-i18n="settingsLineHeight">行距</div>
+            <div class="seg-row">
+              <button type="button" class="seg-btn" data-lh-choice="compact" data-i18n="lhCompact">紧凑</button>
+              <button type="button" class="seg-btn" data-lh-choice="normal" data-i18n="lhNormal">适中</button>
+              <button type="button" class="seg-btn" data-lh-choice="relaxed" data-i18n="lhRelaxed">宽松</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label" data-i18n="settingsWidth">版心宽度</div>
+            <div class="seg-row">
+              <button type="button" class="seg-btn" data-width-choice="narrow" data-i18n="widthNarrow">窄</button>
+              <button type="button" class="seg-btn" data-width-choice="medium" data-i18n="widthMedium">适中</button>
+              <button type="button" class="seg-btn" data-width-choice="wide" data-i18n="widthWide">宽</button>
+            </div>
+          </div>
+
+          <div class="setting-group">
+            <div class="setting-label" data-i18n="settingsDarkImg">深色模式插图</div>
+            <div class="seg-row">
+              <button type="button" class="seg-btn" data-img-choice="original" data-i18n="imgOriginal">原图</button>
+              <button type="button" class="seg-btn" data-img-choice="dim" data-i18n="imgDim">柔光</button>
+              <button type="button" class="seg-btn" data-img-choice="invert" data-i18n="imgInvert">图表反色</button>
+            </div>
+          </div>
         </div>
 
         <div class="read-progress" aria-hidden="true">
@@ -304,8 +348,22 @@
             </footer>
           </article>
         </main>
+        <button id="return-spot-btn" class="return-spot-btn" type="button" hidden>
+          ↩ 返回上一位置
+        </button>
       </div>
     </section>
+
+    <!-- ==================== LIGHTBOX: DIAGRAM / IMAGE VIEWER ==================== -->
+    <div id="image-lightbox" class="modal-backdrop lightbox-backdrop" hidden role="dialog" aria-modal="true" aria-label="Image viewer">
+      <div class="lightbox-card">
+        <div class="lightbox-bar">
+          <button id="btn-lightbox-bg" class="secondary-btn small-pad" type="button" data-i18n="lightboxPaperToggle">浅纸底衬</button>
+          <button id="btn-lightbox-close" class="icon-btn" type="button" aria-label="Close">✕</button>
+        </div>
+        <div id="lightbox-img-wrap" class="lightbox-img-wrap"></div>
+      </div>
+    </div>
 
     <!-- ==================== MODAL: FOLDER / BATCH IMPORT PICKER ==================== -->
     <div id="batch-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="batch-modal-title">

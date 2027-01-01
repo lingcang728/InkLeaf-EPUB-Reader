@@ -1,4 +1,4 @@
-// InkLeaf Reader (墨叶阅读) — App Shell, View Lifecycle, Theme/Font/Language & Event Wiring.
+// InkLeaf Reader (墨叶阅读) — App Shell, View Lifecycle, Theme/Typography/Language & Event Wiring.
 import {
   FILES_STORE,
   META_STORE,
@@ -15,6 +15,21 @@ import { SHELF_BATCH_SIZE, createShelfController } from './lib/shelf.js';
 
 const THEME_KEY = 'inkleaf-theme';
 const FONT_KEY = 'inkleaf-font';
+const FONT_SCALE_KEY = 'inkleaf-font-scale';
+const LINE_HEIGHT_KEY = 'inkleaf-line-height';
+const PAGE_WIDTH_KEY = 'inkleaf-page-width';
+const IMG_MODE_KEY = 'inkleaf-img-mode';
+
+function readStoredScale() {
+  const raw = Number(localStorage.getItem(FONT_SCALE_KEY));
+  if (Number.isFinite(raw) && raw >= 75 && raw <= 150) return Math.round(raw);
+  return 100;
+}
+
+function readStoredChoice(key, allowed, fallback) {
+  const v = localStorage.getItem(key);
+  return allowed.includes(v) ? v : fallback;
+}
 
 const state = {
   lang: detectInitialLang(),
@@ -22,13 +37,16 @@ const state = {
   books: [],
   searchQuery: '',
   shelfVisibleCount: SHELF_BATCH_SIZE,
-  themeMode: localStorage.getItem(THEME_KEY) || 'dark',
-  fontFamily: localStorage.getItem(FONT_KEY) === 'serif' ? 'serif' : 'sans',
+  themeMode: readStoredChoice(THEME_KEY, ['dark', 'sepia', 'light', 'system'], 'dark'),
+  fontFamily: readStoredChoice(FONT_KEY, ['sans', 'serif'], 'sans'),
+  fontScale: readStoredScale(),
+  lineHeightMode: readStoredChoice(LINE_HEIGHT_KEY, ['compact', 'normal', 'relaxed'], 'normal'),
+  pageWidthMode: readStoredChoice(PAGE_WIDTH_KEY, ['narrow', 'medium', 'wide'], 'medium'),
+  imgMode: readStoredChoice(IMG_MODE_KEY, ['original', 'dim', 'invert'], 'original'),
   activeBook: null,
   activeMeta: null,
   chapterIndex: 0,
   chapterRenderSeq: 0,
-  fontScale: 100,
   tocOpen: false,
   drawerTab: 'toc',
   chapterObjectUrls: [],
@@ -107,13 +125,13 @@ const els = {
   btnFooterNext: document.getElementById('btn-footer-next'),
   chapterCounter: document.getElementById('chapter-counter'),
   chapterFooterMeta: document.getElementById('chapter-footer-meta'),
+  btnAddBookmark: document.getElementById('btn-add-bookmark'),
+  btnReaderSettings: document.getElementById('btn-reader-settings'),
+  settingsPopover: document.getElementById('settings-popover'),
   btnZoomOut: document.getElementById('btn-zoom-out'),
   btnZoomIn: document.getElementById('btn-zoom-in'),
   zoomLabel: document.getElementById('zoom-label'),
-  btnAddBookmark: document.getElementById('btn-add-bookmark'),
-  btnFontReader: document.getElementById('btn-font-reader'),
   btnLangReader: document.getElementById('btn-lang-reader'),
-  btnThemeReader: document.getElementById('btn-theme-reader'),
   progressFill: document.getElementById('read-progress-fill'),
   workspace: document.getElementById('workspace'),
   tocDrawer: document.getElementById('toc-drawer'),
@@ -127,6 +145,12 @@ const els = {
   bookmarkList: document.getElementById('bookmark-list'),
   viewport: document.getElementById('reader-viewport'),
   content: document.getElementById('epub-content'),
+  returnSpotBtn: document.getElementById('return-spot-btn'),
+  // Lightbox
+  imageLightbox: document.getElementById('image-lightbox'),
+  lightboxImgWrap: document.getElementById('lightbox-img-wrap'),
+  btnLightboxBg: document.getElementById('btn-lightbox-bg'),
+  btnLightboxClose: document.getElementById('btn-lightbox-close'),
   // Jump modal
   jumpModal: document.getElementById('jump-modal'),
   jumpModalTitle: document.getElementById('jump-modal-title'),
@@ -217,13 +241,53 @@ function createBookmarkElement(bm, { onOpen, onDelete }) {
   return item;
 }
 
+// ==================== IMAGE / DIAGRAM LIGHTBOX ====================
+let lightboxPaperMode = false;
+
+function openImageLightbox(mediaEl) {
+  els.lightboxImgWrap.innerHTML = '';
+  const clone = mediaEl.cloneNode(true);
+  clone.classList.remove('epub-dark-adapt');
+  clone.removeAttribute('style');
+  els.lightboxImgWrap.appendChild(clone);
+  lightboxPaperMode = mediaEl.tagName.toLowerCase() === 'svg';
+  els.lightboxImgWrap.classList.toggle('paper-backdrop', lightboxPaperMode);
+  els.btnLightboxBg.textContent = lightboxPaperMode
+    ? t('lightboxDarkToggle')
+    : t('lightboxPaperToggle');
+  els.imageLightbox.hidden = false;
+}
+
+function closeImageLightbox() {
+  els.imageLightbox.hidden = true;
+  els.lightboxImgWrap.innerHTML = '';
+}
+
+els.btnLightboxBg.addEventListener('click', () => {
+  lightboxPaperMode = !lightboxPaperMode;
+  els.lightboxImgWrap.classList.toggle('paper-backdrop', lightboxPaperMode);
+  els.btnLightboxBg.textContent = lightboxPaperMode
+    ? t('lightboxDarkToggle')
+    : t('lightboxPaperToggle');
+});
+els.btnLightboxClose.addEventListener('click', closeImageLightbox);
+els.imageLightbox.addEventListener('click', (e) => {
+  if (e.target === els.imageLightbox) closeImageLightbox();
+});
+
 const reader = createReaderController({
   state,
   els,
   t,
   showToast,
   createBookmarkElement,
+  onInspectMedia: openImageLightbox,
 });
+
+function setSettingsOpen(open) {
+  els.settingsPopover.hidden = !open;
+  els.btnReaderSettings.setAttribute('aria-expanded', String(open));
+}
 
 function switchView(view) {
   state.view = view;
@@ -232,8 +296,12 @@ function switchView(view) {
   els.readerView.hidden = view !== 'reader';
   if (view === 'shelf') {
     document.body.classList.remove('toolbar-auto-hidden');
+    setSettingsOpen(false);
+    closeImageLightbox();
   }
 }
+
+let pushedHistoryEntry = false;
 
 async function openBookByKey(bookKey, jumpTarget) {
   try {
@@ -266,9 +334,11 @@ async function openBookByKey(bookKey, jumpTarget) {
 
     reader.revokeChapterUrls();
     reader.resetLayoutWidth();
+    reader.clearNavHistory();
 
     const mergedProgress = pickNewerProgress(meta.progress, readLocalProgress(bookKey));
     meta.progress = mergedProgress;
+    meta.chapterSizes = parsed.chapters.map((c) => c.size || 1024);
     meta.lastReadAt = Date.now();
     meta.updatedAt = meta.lastReadAt;
     if (!Array.isArray(meta.bookmarks)) meta.bookmarks = [];
@@ -278,20 +348,23 @@ async function openBookByKey(bookKey, jumpTarget) {
       title: parsed.title,
       author: parsed.author,
       chapters: parsed.chapters,
+      auxDocs: parsed.auxDocs,
       toc: parsed.toc,
       imageMap: parsed.imageMap,
       zip: parsed.zip,
     };
     state.activeMeta = meta;
 
-    if (mergedProgress && typeof mergedProgress.fontScale === 'number') {
-      state.fontScale = Math.max(75, Math.min(150, Math.round(mergedProgress.fontScale)));
-    } else {
-      state.fontScale = 100;
-    }
     els.zoomLabel.textContent = state.fontScale + '%';
     els.bookTitle.textContent = parsed.title;
     document.title = t('docTitleReader', { title: parsed.title });
+
+    if (state.view === 'shelf') {
+      try {
+        history.pushState({ inkleafView: 'reader', bookKey }, '');
+        pushedHistoryEntry = true;
+      } catch {}
+    }
 
     switchView('reader');
     reader.setTocOpen(false);
@@ -324,19 +397,30 @@ async function openBookByKey(bookKey, jumpTarget) {
   }
 }
 
-async function closeReaderToShelf(save = true) {
+async function closeReaderToShelf(save = true, { fromPopstate = false } = {}) {
   if (save && state.activeBook && state.activeMeta) {
     reader.captureAnchor();
     reader.saveProgressNow();
   }
   state.chapterRenderSeq += 1;
   reader.resetLayoutWidth();
+  reader.clearNavHistory();
   reader.setTocOpen(false);
   reader.revokeChapterUrls();
   els.content.innerHTML = '';
   state.activeBook = null;
   state.activeMeta = null;
   switchView('shelf');
+  if (!fromPopstate && pushedHistoryEntry) {
+    pushedHistoryEntry = false;
+    try {
+      if (history.state && history.state.inkleafView === 'reader') {
+        history.replaceState(null, '');
+      }
+    } catch {}
+  } else if (fromPopstate) {
+    pushedHistoryEntry = false;
+  }
   await shelf.loadLibraryMeta();
 }
 
@@ -360,48 +444,106 @@ const importer = createImportController({
   openBookByKey,
 });
 
-// ==================== THEME, FONT & LANGUAGE ====================
+// ==================== THEME, TYPOGRAPHY & LANGUAGE ====================
 const darkMedia = window.matchMedia('(prefers-color-scheme: dark)');
 
-function applyTheme() {
-  const isDark =
-    state.themeMode === 'dark'
-      ? true
-      : state.themeMode === 'light'
-        ? false
-        : darkMedia.matches;
-  document.documentElement.classList.toggle('dark', isDark);
-  document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
-  const labelMap = {
-    dark: t('themeDark'),
-    system: darkMedia.matches ? t('themeSysDark') : t('themeSysLight'),
-    light: t('themeLight'),
-  };
-  const label = labelMap[state.themeMode] || t('themeDark');
-  els.btnThemeShelf.textContent = label;
-  els.btnThemeReader.textContent = label;
+function syncSettingsActiveStates() {
+  els.settingsPopover.querySelectorAll('[data-theme-choice]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.themeChoice === state.themeMode);
+  });
+  els.settingsPopover.querySelectorAll('[data-font-choice]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.fontChoice === state.fontFamily);
+  });
+  els.settingsPopover.querySelectorAll('[data-lh-choice]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.lhChoice === state.lineHeightMode);
+  });
+  els.settingsPopover.querySelectorAll('[data-width-choice]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.widthChoice === state.pageWidthMode);
+  });
+  els.settingsPopover.querySelectorAll('[data-img-choice]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.imgChoice === state.imgMode);
+  });
+  els.zoomLabel.textContent = state.fontScale + '%';
 }
 
-function cycleTheme() {
-  const order = ['dark', 'system', 'light'];
-  state.themeMode = order[(order.indexOf(state.themeMode) + 1) % order.length];
+function applyTheme() {
+  const resolved =
+    state.themeMode === 'system' ? (darkMedia.matches ? 'dark' : 'light') : state.themeMode;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.classList.toggle('dark', resolved === 'dark');
+  document.documentElement.style.colorScheme = resolved === 'dark' ? 'dark' : 'light';
+
+  const labelMap = {
+    dark: t('themeDark'),
+    sepia: t('themeSepia'),
+    light: t('themeLight'),
+    system: darkMedia.matches ? t('themeSysDark') : t('themeSysLight'),
+  };
+  els.btnThemeShelf.textContent = labelMap[state.themeMode] || t('themeDark');
+  syncSettingsActiveStates();
+}
+
+function setThemeMode(mode) {
+  state.themeMode = mode;
   try {
     localStorage.setItem(THEME_KEY, state.themeMode);
   } catch {}
   applyTheme();
 }
 
-function applyFontFamily() {
-  els.content.dataset.font = state.fontFamily;
-  els.btnFontReader.textContent = state.fontFamily === 'serif' ? t('fontSerif') : t('fontSans');
+function cycleTheme() {
+  const order = ['dark', 'sepia', 'light', 'system'];
+  setThemeMode(order[(order.indexOf(state.themeMode) + 1) % order.length]);
 }
 
-function toggleFontFamily() {
-  state.fontFamily = state.fontFamily === 'serif' ? 'sans' : 'serif';
+function applyTypography() {
+  els.content.dataset.font = state.fontFamily;
+  els.content.dataset.imgMode = state.imgMode;
+  syncSettingsActiveStates();
+  if (state.view === 'reader') {
+    reader.updateLayout(els.workspace.clientWidth || window.innerWidth);
+  }
+}
+
+function setFontFamily(family) {
+  state.fontFamily = family === 'serif' ? 'serif' : 'sans';
   try {
     localStorage.setItem(FONT_KEY, state.fontFamily);
   } catch {}
-  applyFontFamily();
+  applyTypography();
+}
+
+function setFontScale(nextScale) {
+  state.fontScale = Math.max(75, Math.min(150, Math.round(nextScale)));
+  try {
+    localStorage.setItem(FONT_SCALE_KEY, String(state.fontScale));
+  } catch {}
+  applyTypography();
+  reader.scheduleSaveProgress();
+}
+
+function setLineHeightMode(mode) {
+  state.lineHeightMode = mode;
+  try {
+    localStorage.setItem(LINE_HEIGHT_KEY, mode);
+  } catch {}
+  applyTypography();
+}
+
+function setPageWidthMode(mode) {
+  state.pageWidthMode = mode;
+  try {
+    localStorage.setItem(PAGE_WIDTH_KEY, mode);
+  } catch {}
+  applyTypography();
+}
+
+function setImgMode(mode) {
+  state.imgMode = mode;
+  try {
+    localStorage.setItem(IMG_MODE_KEY, mode);
+  } catch {}
+  applyTypography();
 }
 
 function applyLanguage() {
@@ -424,12 +566,14 @@ function applyLanguage() {
   });
 
   applyTheme();
-  applyFontFamily();
+  applyTypography();
   if (state.view === 'shelf') {
     shelf.renderShelf();
   } else if (state.activeBook) {
     document.title = t('docTitleReader', { title: state.activeBook.title });
     reader.renderReaderBookmarks();
+    reader.updateReturnButton();
+    reader.updateFooterMeta();
   }
   importer.refreshBatchModalLocale();
   shelf.refreshJumpModalLocale();
@@ -484,10 +628,33 @@ els.bmForm.addEventListener('submit', async (e) => {
 
 darkMedia.addEventListener('change', applyTheme);
 els.btnThemeShelf.addEventListener('click', cycleTheme);
-els.btnThemeReader.addEventListener('click', cycleTheme);
 els.btnLangShelf.addEventListener('click', toggleLanguage);
 els.btnLangReader.addEventListener('click', toggleLanguage);
-els.btnFontReader.addEventListener('click', toggleFontFamily);
+
+// Settings popover wiring
+els.btnReaderSettings.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setSettingsOpen(els.settingsPopover.hidden);
+});
+els.settingsPopover.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  if (btn.dataset.themeChoice) setThemeMode(btn.dataset.themeChoice);
+  else if (btn.dataset.fontChoice) setFontFamily(btn.dataset.fontChoice);
+  else if (btn.dataset.lhChoice) setLineHeightMode(btn.dataset.lhChoice);
+  else if (btn.dataset.widthChoice) setPageWidthMode(btn.dataset.widthChoice);
+  else if (btn.dataset.imgChoice) setImgMode(btn.dataset.imgChoice);
+});
+document.addEventListener('click', (e) => {
+  if (
+    !els.settingsPopover.hidden &&
+    !els.settingsPopover.contains(e.target) &&
+    e.target !== els.btnReaderSettings
+  ) {
+    setSettingsOpen(false);
+  }
+});
 
 els.btnBackShelf.addEventListener('click', () => closeReaderToShelf(true));
 els.btnToc.addEventListener('click', () => reader.setTocOpen(!state.tocOpen));
@@ -496,23 +663,21 @@ els.tocBackdrop.addEventListener('click', () => reader.setTocOpen(false));
 els.tabToc.addEventListener('click', () => reader.switchDrawerTab('toc'));
 els.tabBookmarks.addEventListener('click', () => reader.switchDrawerTab('bookmarks'));
 
-els.btnPrev.addEventListener('click', () => reader.renderChapter(state.chapterIndex - 1));
-els.btnNext.addEventListener('click', () => reader.renderChapter(state.chapterIndex + 1));
-els.btnFooterPrev.addEventListener('click', () => reader.renderChapter(state.chapterIndex - 1));
-els.btnFooterNext.addEventListener('click', () => reader.renderChapter(state.chapterIndex + 1));
+els.btnPrev.addEventListener('click', () =>
+  reader.renderChapter(state.chapterIndex - 1, null, { recordHistory: true }),
+);
+els.btnNext.addEventListener('click', () =>
+  reader.renderChapter(state.chapterIndex + 1, null, { recordHistory: true }),
+);
+els.btnFooterPrev.addEventListener('click', () =>
+  reader.renderChapter(state.chapterIndex - 1, null, { recordHistory: true }),
+);
+els.btnFooterNext.addEventListener('click', () =>
+  reader.renderChapter(state.chapterIndex + 1, null, { recordHistory: true }),
+);
 
-els.btnZoomIn.addEventListener('click', () => {
-  state.fontScale = Math.min(150, state.fontScale + 10);
-  els.zoomLabel.textContent = state.fontScale + '%';
-  reader.updateLayout(els.workspace.clientWidth);
-  reader.scheduleSaveProgress();
-});
-els.btnZoomOut.addEventListener('click', () => {
-  state.fontScale = Math.max(75, state.fontScale - 10);
-  els.zoomLabel.textContent = state.fontScale + '%';
-  reader.updateLayout(els.workspace.clientWidth);
-  reader.scheduleSaveProgress();
-});
+els.btnZoomIn.addEventListener('click', () => setFontScale(state.fontScale + 10));
+els.btnZoomOut.addEventListener('click', () => setFontScale(state.fontScale - 10));
 
 els.btnAddBookmark.addEventListener('click', openBookmarkModal);
 els.btnDrawerAddBm.addEventListener('click', openBookmarkModal);
@@ -522,8 +687,16 @@ els.bmModal.addEventListener('click', (e) => {
   if (e.target === els.bmModal) closeBookmarkModal();
 });
 
+window.addEventListener('popstate', () => {
+  if (state.view === 'reader') {
+    closeReaderToShelf(true, { fromPopstate: true });
+  }
+});
+
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (!els.imageLightbox.hidden) return closeImageLightbox();
+    if (!els.settingsPopover.hidden) return setSettingsOpen(false);
     if (!els.bmModal.hidden) return closeBookmarkModal();
     if (!els.jumpModal.hidden) return shelf.closeJumpModal();
     if (!els.batchModal.hidden && !state.batchRunning) return importer.closeBatchModal();
@@ -534,7 +707,8 @@ window.addEventListener('keydown', (e) => {
     state.view !== 'reader' ||
     !els.bmModal.hidden ||
     !els.jumpModal.hidden ||
-    !els.batchModal.hidden
+    !els.batchModal.hidden ||
+    !els.imageLightbox.hidden
   ) {
     return;
   }
@@ -551,10 +725,10 @@ window.addEventListener('keydown', (e) => {
   if (e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === 'ArrowLeft') {
     e.preventDefault();
-    reader.renderChapter(state.chapterIndex - 1);
+    reader.renderChapter(state.chapterIndex - 1, null, { recordHistory: true });
   } else if (e.key === 'ArrowRight') {
     e.preventDefault();
-    reader.renderChapter(state.chapterIndex + 1);
+    reader.renderChapter(state.chapterIndex + 1, null, { recordHistory: true });
   }
 });
 

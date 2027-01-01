@@ -10,6 +10,7 @@ import {
   idbPutMeta,
   pickNewerProgress,
   pickRecentBook,
+  pruneOrphanLocalProgress,
   readLocalProgress,
   removeLocalProgress,
   sortBooksForShelf,
@@ -58,7 +59,8 @@ export function createShelfController({
 
   function getBookSpotLabel(meta) {
     if (!meta || !meta.progress) {
-      return t('spotNotStarted', { total: meta.chapterCount || 0 });
+      const total = meta.chapterCount || 0;
+      return total === 1 ? t('spotNotStartedSingle') : t('spotNotStarted', { total });
     }
     const chIdx = meta.progress.chapterIndex || 0;
     const total = meta.chapterCount || 1;
@@ -256,11 +258,14 @@ export function createShelfController({
   async function loadLibraryMeta() {
     try {
       const rawAll = await idbGetAllMeta();
+      const toSync = [];
       const lean = rawAll.map((rec) => {
         const clean = { ...rec };
         const localProg = readLocalProgress(clean.key);
         const merged = pickNewerProgress(clean.progress, localProg);
         if (merged) {
+          const hadNewerLocal =
+            localProg && (!clean.progress || (localProg.updatedAt || 0) > (clean.progress.updatedAt || 0));
           clean.progress = merged;
           if ((merged.updatedAt || 0) > (clean.lastReadAt || 0)) {
             clean.lastReadAt = merged.updatedAt;
@@ -268,11 +273,16 @@ export function createShelfController({
           if ((merged.updatedAt || 0) > (clean.updatedAt || 0)) {
             clean.updatedAt = merged.updatedAt;
           }
+          if (hadNewerLocal) toSync.push(clean);
         }
         if (!Array.isArray(clean.bookmarks)) clean.bookmarks = [];
         return clean;
       });
       state.books = sortBooksForShelf(lean);
+      pruneOrphanLocalProgress(lean.map((b) => b.key));
+      for (const rec of toSync) {
+        idbPutMeta(rec).catch(() => {});
+      }
     } catch {
       state.books = [];
     }

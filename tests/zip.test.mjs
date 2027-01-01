@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import zlib from 'node:zlib';
-import { computeBlobKey, parseZipFromBlob } from '../docs/lib/zip.js';
+import { computeBlobKey, decodeZipFileName, parseZipFromBlob } from '../docs/lib/zip.js';
 
 function crc32(buf) {
   let c = 0xffffffff;
@@ -61,7 +61,7 @@ function buildZip(entries, { comment = '' } = {}) {
   return new Blob([Buffer.concat([...localParts, cdBuf, eocd, commentBytes])]);
 }
 
-test('parseZipFromBlob reads both STORE and DEFLATE entries case-insensitively', async () => {
+test('parseZipFromBlob reads both STORE and DEFLATE entries case-insensitively with uncompSize', async () => {
   const blob = buildZip([
     { name: 'mimetype', data: 'application/epub+zip', compress: false },
     { name: 'OEBPS/Ch1.xhtml', data: '<h1>你好 InkLeaf</h1><p>Hello world</p>', compress: true },
@@ -73,7 +73,19 @@ test('parseZipFromBlob reads both STORE and DEFLATE entries case-insensitively',
 
   const ch1 = await zip.readEntry('/oebps/ch1.xhtml');
   assert.equal(new TextDecoder().decode(ch1), '<h1>你好 InkLeaf</h1><p>Hello world</p>');
+  assert.equal(
+    zip.entries.get('oebps/ch1.xhtml').uncompSize,
+    Buffer.from('<h1>你好 InkLeaf</h1><p>Hello world</p>', 'utf8').length,
+  );
   assert.equal(await zip.readEntry('missing.xhtml'), null);
+});
+
+test('decodeZipFileName decodes legacy GBK/GB18030 ZIP entry names when UTF-8 flag is unset', () => {
+  // GBK bytes for "中文.xhtml": 中=0xD6 0xD0, 文=0xCE 0xC4
+  const gbkBytes = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4, 0x2e, 0x78, 0x68, 0x74, 0x6d, 0x6c]);
+  assert.equal(decodeZipFileName(gbkBytes, 0), '中文.xhtml');
+  const utf8Bytes = new TextEncoder().encode('章节一.xhtml');
+  assert.equal(decodeZipFileName(utf8Bytes, 0x0800), '章节一.xhtml');
 });
 
 test('parseZipFromBlob handles ZIP comments and rejects corrupted central directory or bad deflate cleanly', async () => {

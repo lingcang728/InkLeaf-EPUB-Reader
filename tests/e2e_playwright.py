@@ -43,10 +43,12 @@ def make_test_epub(
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
     <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
     <item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="fn" href="notes.xhtml" media-type="application/xhtml+xml"/>
   </manifest>
   <spine>
     <itemref idref="c1"/>
     <itemref idref="c2"/>
+    <itemref idref="fn" linear="no"/>
   </spine>
 </package>""",
         )
@@ -79,8 +81,20 @@ def make_test_epub(
             """<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml">
 <body>
-  <h1>第二章 深入验证</h1>
-  <p>Second chapter text for navigation checks.</p>
+  <div class="wrap">
+    <div>第二章 Div 排版段落一：验证非 p 标签章节也能获得锚点。</div>
+    <div>Second chapter text for navigation and anchor checks.</div>
+    <div>第三段验证结束。</div>
+  </div>
+</body></html>""",
+        )
+        z.writestr(
+            "OEBPS/notes.xhtml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<body>
+  <h2 id="fn1">附注一：linear=no 非线性脚注</h2>
+  <p>这是位于 linear="no" 附录文件中的脚注正文。</p>
 </body></html>""",
         )
     path.write_bytes(buf.getvalue())
@@ -151,11 +165,11 @@ def run_tests() -> None:
 
     adversarial_xhtml = """
       <a id="selfclose"/>
-      <p id="after-selfclose" style="color:#000;background:#fff;text-align:center;">Paragraph right after self-closing anchor.</p>
+      <p id="after-selfclose" style="color:#000;background:#fff;text-align:center;">Paragraph right after self-closing anchor with inline icon <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" width="16" height="16" id="inline-ico"/> and footnote <a href="notes.xhtml#fn1" id="fn-link">[1]</a>.</p>
       <base href="https://evil.example/"/>
       <form action="javascript:alert(1)"><button formaction="javascript:alert(2)">nope</button></form>
-      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">
-        <a xlink:href="javascript:alert(3)"><rect width="20" height="20"/></a>
+      <svg xmlns="http://www.w3.org/2000/svg" width="200" height="40" id="dark-svg">
+        <a xlink:href="javascript:alert(3)"><rect width="200" height="40" fill="none" stroke="#000000"/></a>
         <use href="https://evil.example/a.svg#x"/>
       </svg>
     """
@@ -249,11 +263,37 @@ def run_tests() -> None:
                 page.wait_for_timeout(100)
             page.set_viewport_size({"width": 1440, "height": 900})
 
-            # 4. Serif / Sans font toggle + Chapter navigation + Bookmark
-            page.click("#btn-font-reader")
+            # 4. Settings popover (Serif, global zoom, Sepia), linear=no footnote + return stack, DIV chapter anchors, Bookmark
+            inline_and_svg = page.evaluate(
+                """() => ({
+                    inlineMedia: document.getElementById('inline-ico')?.classList.contains('epub-inline-media') || false,
+                    svgDarkAdapt: document.getElementById('dark-svg')?.classList.contains('epub-dark-adapt') || false,
+                })"""
+            )
+            assert inline_and_svg["inlineMedia"], f"Inline small image not marked inline: {inline_and_svg}"
+            assert inline_and_svg["svgDarkAdapt"], f"Dark-stroke SVG not auto-adapted: {inline_and_svg}"
+
+            page.click("#btn-reader-settings")
+            page.wait_for_selector("#settings-popover:not([hidden])")
+            page.click("#btn-font-serif")
             assert page.get_attribute("#epub-content", "data-font") == "serif"
+            page.click("#btn-zoom-in")
+            assert page.text_content("#zoom-label").strip() == "110%"
+            page.click("#btn-reader-settings")
+            page.wait_for_selector("#settings-popover", state="hidden")
+
+            # Click linear="no" footnote link -> renders aux doc & shows return pill -> returns to Ch 1
+            page.click("#fn-link")
+            page.wait_for_selector("#return-spot-btn:not([hidden])")
+            assert "附注一" in page.text_content("#epub-content")
+            page.click("#return-spot-btn")
+            page.wait_for_function("() => document.getElementById('chapter-counter').textContent.includes('1 / 2')")
+
+            # Next chapter (DIV-only) must still assign data-block-id anchors
             page.click("#btn-next")
             page.wait_for_function("() => document.getElementById('chapter-counter').textContent.includes('2 / 2')")
+            div_anchors = page.evaluate("() => document.querySelectorAll('#epub-content [data-block-id]').length")
+            assert div_anchors >= 3, f"DIV-only chapter missing anchor blocks: {div_anchors}"
             page.click("#btn-prev")
             page.wait_for_function("() => document.getElementById('chapter-counter').textContent.includes('1 / 2')")
 
@@ -289,16 +329,35 @@ def run_tests() -> None:
                 page.click("#btn-lang-shelf")
                 page.wait_for_timeout(100)
 
-            # 7. Jump modal + Theme cycling + Pre-paint light persistence on reload
+            # 7. Jump modal + Global fontScale persists on second book + Sepia/Light theme reload persistence
             page.set_viewport_size({"width": 1440, "height": 900})
+            # Check EN card footer does not wrap time label onto 2 lines
+            page.click("#btn-lang-shelf")  # zh -> en
+            page.wait_for_timeout(100)
+            max_badge_h = page.evaluate(
+                """() => Math.max(...Array.from(document.querySelectorAll('.book-card-badges span')).map(s => Math.round(s.getBoundingClientRect().height)))"""
+            )
+            assert max_badge_h <= 22, f"EN shelf card badge wrapped onto 2 lines: {max_badge_h}px"
+            page.click("#btn-lang-shelf")  # en -> zh
+
             page.click("#btn-recent-jump")
             page.wait_for_selector("#jump-modal:not([hidden])")
             page.wait_for_function("() => document.querySelectorAll('#jump-chapters-list .toc-item').length === 2")
             assert page.text_content("#jump-bm-count").strip() == "1"
             page.click("#btn-jump-close")
 
-            page.click("#btn-theme-shelf")  # dark -> system
-            page.click("#btn-theme-shelf")  # system -> light
+            # Open Book B and verify global fontScale (110%) carried over
+            page.locator(".book-card").nth(1).locator(".card-action-btn.primary").click()
+            page.wait_for_selector("#reader-view:not([hidden])")
+            assert page.text_content("#zoom-label").strip() == "110%", "Global fontScale did not carry over to new book"
+            page.click("#btn-back-shelf")
+            page.wait_for_selector("#shelf-view:not([hidden])")
+
+            page.click("#btn-theme-shelf")  # dark -> sepia
+            assert page.evaluate("() => document.documentElement.dataset.theme") == "sepia"
+            page.reload(wait_until="networkidle")
+            assert page.evaluate("() => document.documentElement.dataset.theme") == "sepia"
+            page.click("#btn-theme-shelf")  # sepia -> light
             assert not page.evaluate("() => document.documentElement.classList.contains('dark')")
             page.reload(wait_until="networkidle")
             assert not page.evaluate("() => document.documentElement.classList.contains('dark')")
