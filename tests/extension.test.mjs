@@ -84,14 +84,14 @@ test('packExtensionZip produces a valid ZIP matching every file in chrome-extens
   const tmpZip = path.join(os.tmpdir(), `inkleaf-ext-test-${Date.now()}.zip`);
   try {
     const res = packExtensionZip(EXT_DIR, tmpZip);
-    assert.ok(res.fileCount >= 8);
+    assert.ok(res.fileCount >= 7);
     const zipBytes = fs.readFileSync(tmpZip);
     const parsed = await parseZipFromBlob(new Blob([zipBytes]));
 
+    assert.equal(await parsed.readEntry('README.txt'), null, 'README.txt should be excluded from CWS zip');
     for (const rel of [
       'manifest.json',
       'background.js',
-      'README.txt',
       '_locales/en/messages.json',
       '_locales/zh_CN/messages.json',
       'icons/icon16.png',

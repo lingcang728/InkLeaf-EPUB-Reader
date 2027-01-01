@@ -76,7 +76,7 @@ export function validateExtensionDir(extDir = EXT_DIR) {
 
 export function packExtensionZip(extDir = EXT_DIR, outZipPath = DEFAULT_OUT_ZIP) {
   validateExtensionDir(extDir);
-  const files = walkFiles(extDir);
+  const files = walkFiles(extDir).filter((f) => f.relPath !== 'README.txt');
   const localParts = [];
   const cdParts = [];
   let offset = 0;

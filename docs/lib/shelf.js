@@ -1,7 +1,6 @@
 // Bookshelf view rendering, cover fallback, jump modal (chapters & saved spots), and deletion.
 import {
   FILES_STORE,
-  META_STORE,
   TOC_STORE,
   getBookPercent,
   getLastReadTimestamp,
@@ -14,7 +13,6 @@ import {
   readLocalProgress,
   removeLocalProgress,
   sortBooksForShelf,
-  stripLegacyHeavyMeta,
 } from './db.js';
 import { parseEpubStructure } from './epub.js';
 
@@ -259,7 +257,7 @@ export function createShelfController({
     try {
       const rawAll = await idbGetAllMeta();
       const lean = rawAll.map((rec) => {
-        const clean = stripLegacyHeavyMeta(rec);
+        const clean = { ...rec };
         const localProg = readLocalProgress(clean.key);
         const merged = pickNewerProgress(clean.progress, localProg);
         if (merged) {
@@ -401,22 +399,15 @@ export function createShelfController({
 
     let tocRec = await idbGet(TOC_STORE, bookKey).catch(() => null);
     if (!tocRec) {
-      const fullMeta = await idbGet(META_STORE, bookKey).catch(() => null);
-      if (fullMeta && (fullMeta.toc || fullMeta.chapters)) {
-        tocRec = { key: bookKey, chapters: fullMeta.chapters || [], toc: fullMeta.toc || [] };
-      } else {
-        const fileRec = await idbGet(FILES_STORE, bookKey).catch(() => null);
-        const blob =
-          fileRec && (fileRec.blob || (fileRec.bytes ? new Blob([fileRec.bytes]) : null));
-        if (blob) {
-          try {
-            const parsed = await parseEpubStructure(blob, meta.fileName || meta.title, {
-              extractCover: false,
-              t,
-            });
-            tocRec = { key: bookKey, chapters: parsed.chapters, toc: parsed.toc };
-          } catch {}
-        }
+      const fileRec = await idbGet(FILES_STORE, bookKey).catch(() => null);
+      if (fileRec && fileRec.blob) {
+        try {
+          const parsed = await parseEpubStructure(fileRec.blob, meta.fileName || meta.title, {
+            extractCover: false,
+            t,
+          });
+          tocRec = { key: bookKey, chapters: parsed.chapters, toc: parsed.toc };
+        } catch {}
       }
     }
 

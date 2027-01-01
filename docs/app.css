@@ -324,12 +324,6 @@ html, body {
   line-height: 1.7;
   margin: 0 0 22px;
 }
-.empty-desc code {
-  background: var(--bg-subtle);
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 12.5px;
-}
 .empty-actions {
   display: flex;
   flex-wrap: wrap;

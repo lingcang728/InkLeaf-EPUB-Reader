@@ -6,7 +6,6 @@ import {
   idbPutMeta,
   pickNewerProgress,
   readLocalProgress,
-  stripLegacyHeavyMeta,
 } from './lib/db.js';
 import { cleanText, parseEpubStructure } from './lib/epub.js';
 import { LANG_KEY, detectInitialLang, translate } from './lib/i18n.js';
@@ -242,16 +241,13 @@ async function openBookByKey(bookKey, jumpTarget) {
       idbGet(META_STORE, bookKey),
       idbGet(FILES_STORE, bookKey),
     ]);
-    const blob =
-      fileRec &&
-      (fileRec.blob ||
-        (fileRec.bytes ? new Blob([fileRec.bytes], { type: 'application/epub+zip' }) : null));
+    const blob = fileRec && fileRec.blob;
     if (!rawMeta || !blob) {
       showToast(t('toastNotFound'));
       return;
     }
 
-    const meta = stripLegacyHeavyMeta(rawMeta);
+    const meta = { ...rawMeta };
     let showedOpeningToast = false;
     const openToastTimer = setTimeout(() => {
       showedOpeningToast = true;

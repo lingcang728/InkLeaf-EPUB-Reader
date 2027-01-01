@@ -127,14 +127,6 @@ export function pickNewerProgress(a, b) {
   return (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a;
 }
 
-export function stripLegacyHeavyMeta(meta) {
-  if (!meta) return meta;
-  const copy = { ...meta };
-  delete copy.chapters;
-  delete copy.toc;
-  return copy;
-}
-
 export function getBookPercent(meta) {
   if (!meta || !meta.progress) return 0;
   if (typeof meta.progress.percent === 'number') {
