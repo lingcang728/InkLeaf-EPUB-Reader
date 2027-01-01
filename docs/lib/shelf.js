@@ -28,6 +28,7 @@ export function createShelfController({
   createBookmarkElement,
   openBookByKey,
   closeReaderToShelf,
+  exportBookMarkdown,
 }) {
   function makeFallbackCover(title) {
     const wrap = document.createElement('div');
@@ -357,6 +358,9 @@ export function createShelfController({
   function renderJumpBookmarks(meta) {
     els.jumpBookmarksList.innerHTML = '';
     const bms = Array.isArray(meta.bookmarks) ? meta.bookmarks : [];
+    if (els.btnJumpExportMd) {
+      els.btnJumpExportMd.hidden = bms.length === 0;
+    }
     if (!bms.length) {
       const empty = document.createElement('div');
       empty.className = 'bm-empty';
@@ -466,6 +470,12 @@ export function createShelfController({
     closeJumpModal();
     if (key) openBookByKey(key);
   });
+  if (els.btnJumpExportMd) {
+    els.btnJumpExportMd.addEventListener('click', () => {
+      const meta = state.books.find((b) => b.key === state.jumpBookKey);
+      if (meta && exportBookMarkdown) exportBookMarkdown(meta);
+    });
+  }
 
   return {
     loadLibraryMeta,

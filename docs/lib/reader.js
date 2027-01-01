@@ -1,5 +1,12 @@
 // Reader view controller: chapter rendering, responsive reflow, anchor lock,
 // byte-weighted progress, return stack, aux linear="no" docs, bookmarks & TOC.
+import {
+  applyHighlightsToContainer,
+  extractSelectionHighlight,
+  formatGeminiCitation,
+  highlightSearchMatchInContainer,
+  searchBookChapters,
+} from './annotations.js';
 import { computeWeightedProgress, idbPutMeta, writeLocalProgress } from './db.js';
 import {
   cleanText,
@@ -25,12 +32,19 @@ export function createReaderController({
   showToast,
   createBookmarkElement,
   onInspectMedia,
+  onEditBookmark,
+  onQuickHighlight,
+  onOpenNoteForSelection,
 }) {
   let lastScrollTop = 0;
   let lastWorkspaceWidth = 0;
   let autoHideLockedUntil = 0;
   let saveTimer = null;
   let scrollTimer = null;
+  let selBarTimer = null;
+  let searchSeq = 0;
+  let searchDebounce = null;
+  let pendingSelectionDraft = null;
   let userScrolledSinceRender = false;
   let activeFragment = '';
   let activeAuxDoc = null;
@@ -281,12 +295,146 @@ export function createReaderController({
   function switchDrawerTab(tab) {
     state.drawerTab = tab;
     const isToc = tab === 'toc';
+    const isBm = tab === 'bookmarks';
+    const isSearch = tab === 'search';
     els.tabToc.classList.toggle('active', isToc);
     els.tabToc.setAttribute('aria-selected', String(isToc));
-    els.tabBookmarks.classList.toggle('active', !isToc);
-    els.tabBookmarks.setAttribute('aria-selected', String(!isToc));
+    els.tabBookmarks.classList.toggle('active', isBm);
+    els.tabBookmarks.setAttribute('aria-selected', String(isBm));
+    if (els.tabSearch) {
+      els.tabSearch.classList.toggle('active', isSearch);
+      els.tabSearch.setAttribute('aria-selected', String(isSearch));
+    }
     els.tocList.hidden = !isToc;
-    els.bookmarkPanel.hidden = isToc;
+    els.bookmarkPanel.hidden = !isBm;
+    if (els.searchPanel) els.searchPanel.hidden = !isSearch;
+  }
+
+  function hideSelectionBar() {
+    pendingSelectionDraft = null;
+    if (els.selectionBar) els.selectionBar.hidden = true;
+  }
+
+  function showSelectionBarIfNeeded() {
+    if (!els.selectionBar || state.view !== 'reader' || !state.activeBook || activeAuxDoc) {
+      hideSelectionBar();
+      return;
+    }
+    const ch = state.activeBook.chapters[state.chapterIndex];
+    const draft = extractSelectionHighlight(
+      els.content,
+      state.chapterIndex,
+      ch ? ch.title : '',
+      els.viewport.scrollTop,
+    );
+    if (!draft || !draft.rect || (draft.rect.width === 0 && draft.rect.height === 0)) {
+      hideSelectionBar();
+      return;
+    }
+    pendingSelectionDraft = draft;
+    els.selectionBar.hidden = false;
+    const wsRect = els.workspace.getBoundingClientRect();
+    const barW = els.selectionBar.offsetWidth || 260;
+    const barH = els.selectionBar.offsetHeight || 38;
+    const centerX = draft.rect.left + draft.rect.width / 2 - wsRect.left;
+    const left = Math.max(8, Math.min(wsRect.width - barW - 8, centerX - barW / 2));
+    let top = draft.rect.top - wsRect.top - barH - 10;
+    if (top < 8) {
+      top = Math.min(wsRect.height - barH - 8, draft.rect.bottom - wsRect.top + 10);
+    }
+    els.selectionBar.style.left = Math.round(left) + 'px';
+    els.selectionBar.style.top = Math.round(Math.max(8, top)) + 'px';
+  }
+
+  function clearSearchPanel() {
+    searchSeq += 1;
+    clearTimeout(searchDebounce);
+    if (els.bookSearchInput) els.bookSearchInput.value = '';
+    if (els.bookSearchResults) els.bookSearchResults.innerHTML = '';
+    if (els.bookSearchStatus) els.bookSearchStatus.textContent = t('bookSearchEmptyHint');
+  }
+
+  async function runBookSearch(rawQuery) {
+    if (!state.activeBook || !els.bookSearchResults || !els.bookSearchStatus) return;
+    const q = String(rawQuery || '').trim();
+    const seq = ++searchSeq;
+    els.bookSearchResults.innerHTML = '';
+    if (!q) {
+      els.bookSearchStatus.textContent = t('bookSearchEmptyHint');
+      return;
+    }
+    const book = state.activeBook;
+    els.bookSearchStatus.textContent = t('bookSearchProgress', {
+      cur: 0,
+      total: book.chapters.length,
+      hits: 0,
+    });
+
+    const result = await searchBookChapters(book, q, {
+      maxResults: 80,
+      maxPerChapter: 6,
+      isCancelled: () => seq !== searchSeq || state.activeBook !== book,
+      onProgress: (cur, total, hits) => {
+        if (seq !== searchSeq) return;
+        els.bookSearchStatus.textContent = t('bookSearchProgress', { cur, total, hits });
+      },
+    });
+    if (result.cancelled || seq !== searchSeq || state.activeBook !== book) return;
+
+    if (!result.hits.length) {
+      els.bookSearchStatus.textContent = t('bookSearchNoMatch');
+      return;
+    }
+
+    els.bookSearchStatus.textContent = result.truncated
+      ? t('bookSearchFoundTruncated', { hits: result.hits.length })
+      : t('bookSearchFound', { hits: result.hits.length });
+
+    const frag = document.createDocumentFragment();
+    for (const hit of result.hits) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'search-hit-item';
+
+      const chLine = document.createElement('div');
+      chLine.className = 'search-hit-ch';
+      chLine.textContent = hit.chapterTitle || t('fallbackChapter', { n: hit.chapterIndex + 1 });
+
+      const snip = document.createElement('div');
+      snip.className = 'search-hit-snippet';
+      snip.appendChild(document.createTextNode(hit.snippetBefore));
+      const mark = document.createElement('mark');
+      mark.textContent = hit.matchText;
+      snip.appendChild(mark);
+      snip.appendChild(document.createTextNode(hit.snippetAfter));
+
+      btn.appendChild(chLine);
+      btn.appendChild(snip);
+      btn.addEventListener('click', () => {
+        renderChapter(
+          hit.chapterIndex,
+          { searchQuery: hit.query, matchOrdinal: hit.matchIndex },
+          { recordHistory: true },
+        );
+        if (els.workspace.classList.contains('overlay-toc')) setTocOpen(false);
+      });
+      frag.appendChild(btn);
+    }
+    els.bookSearchResults.appendChild(frag);
+  }
+
+  function refreshChapterHighlights() {
+    if (!state.activeBook || !state.activeMeta || activeAuxDoc) return;
+    // Unwrap existing hl-mark spans before re-applying so edits/deletions reflect immediately
+    const existing = Array.from(els.content.querySelectorAll('mark.hl-mark'));
+    for (const m of existing) {
+      const parent = m.parentNode;
+      if (!parent) continue;
+      while (m.firstChild) parent.insertBefore(m.firstChild, m);
+      parent.removeChild(m);
+      parent.normalize();
+    }
+    applyHighlightsToContainer(els.content, state.activeMeta.bookmarks, state.chapterIndex);
   }
 
   function updateActiveToc(chapterIdx, fragment = '') {
@@ -361,10 +509,12 @@ export function createReaderController({
             );
             if (els.workspace.classList.contains('overlay-toc')) setTocOpen(false);
           },
+          onEdit: onEditBookmark ? () => onEditBookmark(bm) : null,
           onDelete: async () => {
             state.activeMeta.bookmarks = state.activeMeta.bookmarks.filter((x) => x.id !== bm.id);
             await idbPutMeta(state.activeMeta);
             renderReaderBookmarks();
+            refreshChapterHighlights();
             showToast(t('toastBmRemoved'));
           },
         }),
@@ -509,6 +659,11 @@ export function createReaderController({
 
     els.content.innerHTML = html;
     els.viewport.scrollTop = 0;
+    hideSelectionBar();
+
+    if (state.activeMeta && Array.isArray(state.activeMeta.bookmarks)) {
+      applyHighlightsToContainer(els.content, state.activeMeta.bookmarks, clampedIdx);
+    }
 
     els.chapterCounter.textContent = clampedIdx + 1 + ' / ' + chapters.length;
     els.btnPrev.disabled = clampedIdx <= 0;
@@ -519,7 +674,24 @@ export function createReaderController({
     updateActiveToc(clampedIdx, activeFragment);
     watchChapterMediaForReflow();
 
-    if (restore && (restore.fragment || restore.anchor || restore.scrollTop)) {
+    if (restore && restore.searchQuery) {
+      const hitEl = highlightSearchMatchInContainer(
+        els.content,
+        restore.searchQuery,
+        restore.matchOrdinal || 0,
+      );
+      state.pendingFragment = null;
+      state.pendingScrollTop = 0;
+      state.anchor = null;
+      requestAnimationFrame(() => {
+        if (hitEl) {
+          hitEl.scrollIntoView({ behavior: 'auto', block: 'center' });
+          captureAnchor();
+        }
+        updateProgressBar();
+        updateFooterMeta(heading || chapters[clampedIdx].title);
+      });
+    } else if (restore && (restore.fragment || restore.anchor || restore.scrollTop)) {
       state.pendingFragment = restore.fragment || null;
       state.anchor = restore.anchor || null;
       state.pendingScrollTop = restore.scrollTop || 0;
@@ -623,6 +795,19 @@ export function createReaderController({
       return;
     }
 
+    // Click on existing highlight mark to inspect/edit its note
+    const hlMark = e.target.closest('mark.hl-mark[data-bm-id]');
+    if (hlMark && onEditBookmark && state.activeMeta) {
+      const sel = window.getSelection();
+      if (!sel || !sel.toString().trim()) {
+        const bm = (state.activeMeta.bookmarks || []).find((x) => x.id === hlMark.dataset.bmId);
+        if (bm) {
+          onEditBookmark(bm);
+          return;
+        }
+      }
+    }
+
     // Click on non-inline image or SVG diagram to inspect in lightbox
     if (onInspectMedia) {
       const sel = window.getSelection();
@@ -673,6 +858,83 @@ export function createReaderController({
     });
   }
 
+  // Selection floating bar wiring
+  document.addEventListener('selectionchange', () => {
+    clearTimeout(selBarTimer);
+    selBarTimer = setTimeout(showSelectionBarIfNeeded, 140);
+  });
+  els.viewport.addEventListener(
+    'scroll',
+    () => {
+      if (els.selectionBar && !els.selectionBar.hidden) hideSelectionBar();
+    },
+    { passive: true },
+  );
+
+  if (els.selectionBar) {
+    els.selectionBar.addEventListener('mousedown', (e) => {
+      // Keep active text selection alive while clicking toolbar buttons
+      e.preventDefault();
+    });
+    els.selectionBar.addEventListener('click', async (e) => {
+      const draft = pendingSelectionDraft;
+      if (!draft || !state.activeBook) return;
+      const colorBtn = e.target.closest('[data-hl-color]');
+      if (colorBtn && onQuickHighlight) {
+        const color = colorBtn.dataset.hlColor;
+        hideSelectionBar();
+        window.getSelection()?.removeAllRanges();
+        await onQuickHighlight(draft, color);
+        return;
+      }
+      if (e.target.closest('#btn-sel-note') && onOpenNoteForSelection) {
+        hideSelectionBar();
+        window.getSelection()?.removeAllRanges();
+        onOpenNoteForSelection(draft);
+        return;
+      }
+      if (e.target.closest('#btn-sel-gemini')) {
+        const text = formatGeminiCitation(
+          draft.exactText,
+          state.activeBook.title,
+          draft.chapterTitle,
+          state.lang,
+        );
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand('copy');
+          } catch {}
+          ta.remove();
+        }
+        hideSelectionBar();
+        showToast(t('toastCopiedGemini'));
+      }
+    });
+  }
+
+  if (els.bookSearchInput) {
+    els.bookSearchInput.addEventListener('input', (e) => {
+      clearTimeout(searchDebounce);
+      const val = e.target.value;
+      searchDebounce = setTimeout(() => runBookSearch(val), 220);
+    });
+    els.bookSearchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        clearTimeout(searchDebounce);
+        runBookSearch(els.bookSearchInput.value);
+      }
+    });
+  }
+
   window.addEventListener('pagehide', saveProgressNow);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') saveProgressNow();
@@ -697,6 +959,9 @@ export function createReaderController({
     revokeChapterUrls,
     resetLayoutWidth,
     clearNavHistory,
+    clearSearchPanel,
+    hideSelectionBar,
+    refreshChapterHighlights,
     returnToPreviousSpot,
     hasNavHistory: () => navHistory.length > 0,
     updateReturnButton,

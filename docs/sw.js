@@ -1,5 +1,5 @@
 // InkLeaf Offline Shell Service Worker (Network-First with Cache Fallback)
-const CACHE_NAME = 'inkleaf-shell-v5';
+const CACHE_NAME = 'inkleaf-shell-v6';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const SHELL_ASSETS = [
   './lib/zip.js',
   './lib/epub.js',
   './lib/db.js',
+  './lib/annotations.js',
   './lib/reader.js',
   './lib/shelf.js',
   './lib/importer.js',

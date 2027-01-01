@@ -199,6 +199,16 @@
 
         <div class="tb-right">
           <button
+            id="btn-search-book"
+            class="icon-btn"
+            type="button"
+            data-i18n-title="btnSearchBookTitle"
+            title="全书搜索 (/)"
+            aria-label="Search full book"
+          >
+            ⌕
+          </button>
+          <button
             id="btn-add-bookmark"
             class="text-btn bookmark-btn"
             type="button"
@@ -313,8 +323,18 @@
               role="tab"
               aria-selected="false"
             >
-              <span data-i18n="tabBookmarks">重要位置</span>
+              <span data-i18n="tabBookmarks">笔记/位置</span>
               <span id="drawer-bm-count" class="tab-badge">0</span>
+            </button>
+            <button
+              id="tab-search"
+              class="drawer-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-i18n="tabSearch"
+            >
+              搜索
             </button>
             <button id="btn-toc-close" class="icon-btn" type="button" aria-label="Close sidebar">
               ✕
@@ -325,11 +345,30 @@
 
           <div id="bookmark-panel" class="bookmark-panel" hidden>
             <div class="bm-panel-head">
-              <button id="btn-drawer-add-bm" class="secondary-btn full" type="button" data-i18n="btnDrawerAddBm">
-                + 标记当前位置为重要位置
+              <button id="btn-drawer-add-bm" class="secondary-btn" type="button" data-i18n="btnDrawerAddBm">
+                + 标记当前位置
+              </button>
+              <button id="btn-export-md" class="secondary-btn" type="button" data-i18n="btnExportMd">
+                导出 Markdown
               </button>
             </div>
             <div id="bookmark-list" class="bookmark-list"></div>
+          </div>
+
+          <div id="search-panel" class="search-panel" hidden>
+            <div class="search-panel-head">
+              <input
+                id="book-search-input"
+                type="search"
+                data-i18n-placeholder="bookSearchPlaceholder"
+                placeholder="搜索全书正文关键词…"
+                aria-label="Search inside book"
+              />
+              <div id="book-search-status" class="search-status" data-i18n="bookSearchEmptyHint">
+                输入关键词搜索整本书的所有章节
+              </div>
+            </div>
+            <div id="book-search-results" class="search-results"></div>
           </div>
         </aside>
         <div id="toc-backdrop" class="toc-backdrop" hidden></div>
@@ -351,6 +390,19 @@
         <button id="return-spot-btn" class="return-spot-btn" type="button" hidden>
           ↩ 返回上一位置
         </button>
+
+        <!-- Floating Selection Bar for Highlights & Ask Gemini Citation -->
+        <div id="selection-bar" class="selection-bar" hidden role="toolbar" aria-label="Selection actions">
+          <div class="sel-swatches">
+            <button type="button" class="hl-dot hl-dot-sage" data-hl-color="sage" data-i18n-title="colorSage" title="墨绿" aria-label="Sage highlight"></button>
+            <button type="button" class="hl-dot hl-dot-amber" data-hl-color="amber" data-i18n-title="colorAmber" title="琥珀" aria-label="Amber highlight"></button>
+            <button type="button" class="hl-dot hl-dot-sky" data-hl-color="sky" data-i18n-title="colorSky" title="静蓝" aria-label="Sky highlight"></button>
+            <button type="button" class="hl-dot hl-dot-rose" data-hl-color="rose" data-i18n-title="colorRose" title="玫红" aria-label="Rose highlight"></button>
+          </div>
+          <span class="sel-sep"></span>
+          <button id="btn-sel-note" type="button" class="sel-btn" data-i18n="selBarNote">笔记</button>
+          <button id="btn-sel-gemini" type="button" class="sel-btn accent" data-i18n="selBarGemini">复制给 Gemini</button>
+        </div>
       </div>
     </section>
 
@@ -442,9 +494,14 @@
               <span id="jump-bm-count" class="tab-badge">0</span>
             </button>
           </div>
-          <button id="btn-jump-resume" class="accent-btn small" type="button">
-            从上次位置继续
-          </button>
+          <div class="modal-bar-actions">
+            <button id="btn-jump-export-md" class="secondary-btn small-pad" type="button" data-i18n="btnExportMd" hidden>
+              导出 Markdown
+            </button>
+            <button id="btn-jump-resume" class="accent-btn small" type="button">
+              从上次位置继续
+            </button>
+          </div>
         </div>
 
         <div id="jump-chapters-list" class="modal-list"></div>
@@ -462,16 +519,26 @@
         <form id="bm-form" class="bm-form">
           <div class="bm-preview-label" data-i18n="bmPreviewLabel">位置摘录</div>
           <blockquote id="bm-quote-preview" class="bm-quote-preview"></blockquote>
+          <div class="bm-color-row">
+            <span class="bm-input-label" data-i18n="bmColorLabel">高亮颜色（可选）</span>
+            <div class="bm-color-choices" id="bm-color-choices">
+              <button type="button" class="color-chip active" data-bm-color="" data-i18n="colorNone">仅书签</button>
+              <button type="button" class="color-chip chip-sage" data-bm-color="sage" data-i18n="colorSage">墨绿</button>
+              <button type="button" class="color-chip chip-amber" data-bm-color="amber" data-i18n="colorAmber">琥珀</button>
+              <button type="button" class="color-chip chip-sky" data-bm-color="sky" data-i18n="colorSky">静蓝</button>
+              <button type="button" class="color-chip chip-rose" data-bm-color="rose" data-i18n="colorRose">玫红</button>
+            </div>
+          </div>
           <label class="bm-input-label" for="bm-note-input" data-i18n="bmNoteLabel">
-            备注（可选，方便在书架快速识别）
+            备注（可选，支持多行笔记或粘贴 Gemini 总结）
           </label>
-          <input
+          <textarea
             id="bm-note-input"
-            type="text"
-            maxlength="80"
+            rows="4"
+            maxlength="2000"
             data-i18n-placeholder="bmNotePlaceholder"
             placeholder="例如：核心论点、第二部分开头、重点概念…"
-          />
+          ></textarea>
           <div class="bm-form-actions">
             <button id="btn-bm-cancel" class="secondary-btn" type="button" data-i18n="btnCancel">取消</button>
             <button class="accent-btn" type="submit" data-i18n="btnSaveSpot">保存位置</button>

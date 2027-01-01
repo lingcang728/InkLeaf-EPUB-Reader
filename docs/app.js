@@ -1,4 +1,5 @@
 // InkLeaf Reader (墨叶阅读) — App Shell, View Lifecycle, Theme/Typography/Language & Event Wiring.
+import { buildBookNotesMarkdown } from './lib/annotations.js';
 import {
   FILES_STORE,
   META_STORE,
@@ -56,6 +57,8 @@ const state = {
   jumpBookKey: null,
   jumpTab: 'chapters',
   pendingBookmarkDraft: null,
+  editingBookmarkId: null,
+  selectedBmColor: '',
   batchItems: [],
   batchFilter: '',
   batchRunning: false,
@@ -125,6 +128,7 @@ const els = {
   btnFooterNext: document.getElementById('btn-footer-next'),
   chapterCounter: document.getElementById('chapter-counter'),
   chapterFooterMeta: document.getElementById('chapter-footer-meta'),
+  btnSearchBook: document.getElementById('btn-search-book'),
   btnAddBookmark: document.getElementById('btn-add-bookmark'),
   btnReaderSettings: document.getElementById('btn-reader-settings'),
   settingsPopover: document.getElementById('settings-popover'),
@@ -138,14 +142,21 @@ const els = {
   tocBackdrop: document.getElementById('toc-backdrop'),
   tabToc: document.getElementById('tab-toc'),
   tabBookmarks: document.getElementById('tab-bookmarks'),
+  tabSearch: document.getElementById('tab-search'),
   drawerBmCount: document.getElementById('drawer-bm-count'),
   tocList: document.getElementById('toc-list'),
   bookmarkPanel: document.getElementById('bookmark-panel'),
   btnDrawerAddBm: document.getElementById('btn-drawer-add-bm'),
+  btnExportMd: document.getElementById('btn-export-md'),
   bookmarkList: document.getElementById('bookmark-list'),
+  searchPanel: document.getElementById('search-panel'),
+  bookSearchInput: document.getElementById('book-search-input'),
+  bookSearchStatus: document.getElementById('book-search-status'),
+  bookSearchResults: document.getElementById('book-search-results'),
   viewport: document.getElementById('reader-viewport'),
   content: document.getElementById('epub-content'),
   returnSpotBtn: document.getElementById('return-spot-btn'),
+  selectionBar: document.getElementById('selection-bar'),
   // Lightbox
   imageLightbox: document.getElementById('image-lightbox'),
   lightboxImgWrap: document.getElementById('lightbox-img-wrap'),
@@ -159,15 +170,18 @@ const els = {
   jumpTabChapters: document.getElementById('jump-tab-chapters'),
   jumpTabBookmarks: document.getElementById('jump-tab-bookmarks'),
   jumpBmCount: document.getElementById('jump-bm-count'),
+  btnJumpExportMd: document.getElementById('btn-jump-export-md'),
   btnJumpResume: document.getElementById('btn-jump-resume'),
   jumpChaptersList: document.getElementById('jump-chapters-list'),
   jumpBookmarksList: document.getElementById('jump-bookmarks-list'),
   // Bookmark modal
   bmModal: document.getElementById('bm-modal'),
+  bmModalTitle: document.getElementById('bm-modal-title'),
   btnBmClose: document.getElementById('btn-bm-close'),
   btnBmCancel: document.getElementById('btn-bm-cancel'),
   bmForm: document.getElementById('bm-form'),
   bmQuotePreview: document.getElementById('bm-quote-preview'),
+  bmColorChoices: document.getElementById('bm-color-choices'),
   bmNoteInput: document.getElementById('bm-note-input'),
   // Overlays
   dropOverlay: document.getElementById('drop-overlay'),
@@ -196,7 +210,7 @@ function formatRelativeTime(ts) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-function createBookmarkElement(bm, { onOpen, onDelete }) {
+function createBookmarkElement(bm, { onOpen, onEdit, onDelete }) {
   const item = document.createElement('div');
   item.className = 'bm-item';
   item.addEventListener('click', onOpen);
@@ -204,11 +218,31 @@ function createBookmarkElement(bm, { onOpen, onDelete }) {
   const top = document.createElement('div');
   top.className = 'bm-item-top';
 
-  const note = document.createElement('div');
-  note.className = 'bm-item-note';
-  note.textContent = bm.note
-    ? '★ ' + bm.note
-    : '★ ' + (bm.chapterTitle || t('fallbackChapter', { n: bm.chapterIndex + 1 }));
+  const noteTitle = document.createElement('div');
+  noteTitle.className = 'bm-item-note';
+  if (bm.color) {
+    const dot = document.createElement('span');
+    dot.className = 'bm-color-dot hl-dot-' + bm.color;
+    noteTitle.appendChild(dot);
+  }
+  const headingText = bm.note
+    ? cleanText(bm.note.split(/\r?\n/)[0], 56)
+    : bm.chapterTitle || t('fallbackChapter', { n: bm.chapterIndex + 1 });
+  noteTitle.appendChild(document.createTextNode((bm.color ? '' : '★ ') + headingText));
+
+  const actions = document.createElement('div');
+  actions.className = 'bm-item-actions';
+  if (onEdit) {
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'bm-edit-btn';
+    editBtn.textContent = t('bmEditBtn');
+    editBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onEdit();
+    });
+    actions.appendChild(editBtn);
+  }
 
   const del = document.createElement('button');
   del.type = 'button';
@@ -218,13 +252,24 @@ function createBookmarkElement(bm, { onOpen, onDelete }) {
     e.stopPropagation();
     onDelete();
   });
+  actions.appendChild(del);
 
-  top.appendChild(note);
-  top.appendChild(del);
+  top.appendChild(noteTitle);
+  top.appendChild(actions);
 
   const quote = document.createElement('p');
   quote.className = 'bm-item-quote';
-  quote.textContent = bm.quote || bm.chapterTitle || t('fallbackMarkedSpot');
+  quote.textContent = bm.quote || bm.exactText || bm.chapterTitle || t('fallbackMarkedSpot');
+
+  item.appendChild(top);
+  item.appendChild(quote);
+
+  if (bm.note && bm.note.includes('\n')) {
+    const body = document.createElement('div');
+    body.className = 'bm-note-body';
+    body.textContent = bm.note;
+    item.appendChild(body);
+  }
 
   const metaRow = document.createElement('div');
   metaRow.className = 'bm-item-meta';
@@ -235,10 +280,34 @@ function createBookmarkElement(bm, { onOpen, onDelete }) {
   metaRow.appendChild(chSpan);
   metaRow.appendChild(timeSpan);
 
-  item.appendChild(top);
-  item.appendChild(quote);
   item.appendChild(metaRow);
   return item;
+}
+
+function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8') {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportBookMarkdown(meta) {
+  if (!meta || !Array.isArray(meta.bookmarks) || !meta.bookmarks.length) {
+    showToast(t('toastNoNotesToExport'));
+    return;
+  }
+  const md = buildBookNotesMarkdown(meta, state.lang);
+  const safeName = (meta.title || 'book')
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .trim()
+    .slice(0, 60);
+  downloadTextFile(`${safeName || 'inkleaf'}-notes.md`, md);
+  showToast(t('toastExportedMd', { title: meta.title }));
 }
 
 // ==================== IMAGE / DIAGRAM LIGHTBOX ====================
@@ -282,6 +351,33 @@ const reader = createReaderController({
   showToast,
   createBookmarkElement,
   onInspectMedia: openImageLightbox,
+  onEditBookmark: (bm) => openBookmarkModalForEdit(bm),
+  onQuickHighlight: async (draft, color) => {
+    if (!state.activeMeta) return;
+    const bm = {
+      id: 'bm-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+      chapterIndex: draft.chapterIndex,
+      chapterTitle: draft.chapterTitle,
+      anchor: draft.anchor,
+      scrollTop: draft.scrollTop,
+      quote: draft.quote,
+      exactText: draft.exactText,
+      blockOffset: draft.blockOffset || 0,
+      color,
+      note: '',
+      createdAt: Date.now(),
+    };
+    if (!Array.isArray(state.activeMeta.bookmarks)) state.activeMeta.bookmarks = [];
+    state.activeMeta.bookmarks.unshift(bm);
+    state.activeMeta.updatedAt = Date.now();
+    await idbPutMeta(state.activeMeta);
+    reader.renderReaderBookmarks();
+    reader.refreshChapterHighlights();
+    showToast(t('toastHlSaved'));
+  },
+  onOpenNoteForSelection: (draft) => {
+    openBookmarkModal({ draft, defaultColor: 'sage' });
+  },
 });
 
 function setSettingsOpen(open) {
@@ -335,6 +431,8 @@ async function openBookByKey(bookKey, jumpTarget) {
     reader.revokeChapterUrls();
     reader.resetLayoutWidth();
     reader.clearNavHistory();
+    reader.clearSearchPanel();
+    reader.hideSelectionBar();
 
     const mergedProgress = pickNewerProgress(meta.progress, readLocalProgress(bookKey));
     meta.progress = mergedProgress;
@@ -405,6 +503,8 @@ async function closeReaderToShelf(save = true, { fromPopstate = false } = {}) {
   state.chapterRenderSeq += 1;
   reader.resetLayoutWidth();
   reader.clearNavHistory();
+  reader.clearSearchPanel();
+  reader.hideSelectionBar();
   reader.setTocOpen(false);
   reader.revokeChapterUrls();
   els.content.innerHTML = '';
@@ -433,6 +533,7 @@ const shelf = createShelfController({
   createBookmarkElement,
   openBookByKey,
   closeReaderToShelf,
+  exportBookMarkdown,
 });
 
 const importer = createImportController({
@@ -587,13 +688,37 @@ function toggleLanguage() {
   applyLanguage();
 }
 
-// ==================== BOOKMARK MODAL & TOP-LEVEL EVENTS ====================
-function openBookmarkModal() {
-  const draft = reader.buildCurrentSpotDraft();
-  if (!draft) return;
-  state.pendingBookmarkDraft = draft;
-  els.bmQuotePreview.textContent = draft.quote;
+// ==================== BOOKMARK / HIGHLIGHT MODAL & TOP-LEVEL EVENTS ====================
+function syncBmColorChips() {
+  if (!els.bmColorChoices) return;
+  els.bmColorChoices.querySelectorAll('[data-bm-color]').forEach((btn) => {
+    btn.classList.toggle('active', (btn.dataset.bmColor || '') === (state.selectedBmColor || ''));
+  });
+}
+
+function openBookmarkModal({ draft = null, defaultColor = '' } = {}) {
+  const resolved = draft || reader.buildCurrentSpotDraft();
+  if (!resolved) return;
+  state.editingBookmarkId = null;
+  state.pendingBookmarkDraft = resolved;
+  state.selectedBmColor = defaultColor || '';
+  els.bmModalTitle.textContent = t('bmModalTitle');
+  els.bmQuotePreview.textContent = resolved.quote || resolved.exactText || '';
   els.bmNoteInput.value = '';
+  syncBmColorChips();
+  els.bmModal.hidden = false;
+  requestAnimationFrame(() => els.bmNoteInput.focus());
+}
+
+function openBookmarkModalForEdit(bm) {
+  if (!bm) return;
+  state.editingBookmarkId = bm.id;
+  state.pendingBookmarkDraft = bm;
+  state.selectedBmColor = bm.color || '';
+  els.bmModalTitle.textContent = t('bmModalEditTitle');
+  els.bmQuotePreview.textContent = bm.exactText || bm.quote || '';
+  els.bmNoteInput.value = bm.note || '';
+  syncBmColorChips();
   els.bmModal.hidden = false;
   requestAnimationFrame(() => els.bmNoteInput.focus());
 }
@@ -601,11 +726,39 @@ function openBookmarkModal() {
 function closeBookmarkModal() {
   els.bmModal.hidden = true;
   state.pendingBookmarkDraft = null;
+  state.editingBookmarkId = null;
+}
+
+if (els.bmColorChoices) {
+  els.bmColorChoices.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-bm-color]');
+    if (!btn) return;
+    state.selectedBmColor = btn.dataset.bmColor || '';
+    syncBmColorChips();
+  });
 }
 
 els.bmForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!state.pendingBookmarkDraft || !state.activeMeta) return;
+  const noteVal = String(els.bmNoteInput.value || '').trim().slice(0, 2000);
+
+  if (state.editingBookmarkId) {
+    const existing = (state.activeMeta.bookmarks || []).find((x) => x.id === state.editingBookmarkId);
+    if (existing) {
+      existing.note = noteVal;
+      existing.color = state.selectedBmColor || null;
+      existing.updatedAt = Date.now();
+      state.activeMeta.updatedAt = Date.now();
+      await idbPutMeta(state.activeMeta);
+      closeBookmarkModal();
+      reader.renderReaderBookmarks();
+      reader.refreshChapterHighlights();
+      showToast(t('toastBmUpdated'));
+    }
+    return;
+  }
+
   const draft = state.pendingBookmarkDraft;
   const bm = {
     id: 'bm-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
@@ -614,7 +767,10 @@ els.bmForm.addEventListener('submit', async (e) => {
     anchor: draft.anchor,
     scrollTop: draft.scrollTop,
     quote: draft.quote,
-    note: cleanText(els.bmNoteInput.value, 80),
+    exactText: draft.exactText || '',
+    blockOffset: draft.blockOffset || 0,
+    color: state.selectedBmColor || null,
+    note: noteVal,
     createdAt: Date.now(),
   };
   if (!Array.isArray(state.activeMeta.bookmarks)) state.activeMeta.bookmarks = [];
@@ -623,7 +779,8 @@ els.bmForm.addEventListener('submit', async (e) => {
   await idbPutMeta(state.activeMeta);
   closeBookmarkModal();
   reader.renderReaderBookmarks();
-  showToast(t('toastBmSaved'));
+  reader.refreshChapterHighlights();
+  showToast(bm.color ? t('toastHlSaved') : t('toastBmSaved'));
 });
 
 darkMedia.addEventListener('change', applyTheme);
@@ -662,6 +819,22 @@ els.btnTocClose.addEventListener('click', () => reader.setTocOpen(false));
 els.tocBackdrop.addEventListener('click', () => reader.setTocOpen(false));
 els.tabToc.addEventListener('click', () => reader.switchDrawerTab('toc'));
 els.tabBookmarks.addEventListener('click', () => reader.switchDrawerTab('bookmarks'));
+if (els.tabSearch) {
+  els.tabSearch.addEventListener('click', () => {
+    reader.switchDrawerTab('search');
+    requestAnimationFrame(() => els.bookSearchInput?.focus());
+  });
+}
+if (els.btnSearchBook) {
+  els.btnSearchBook.addEventListener('click', () => {
+    reader.setTocOpen(true);
+    reader.switchDrawerTab('search');
+    requestAnimationFrame(() => els.bookSearchInput?.focus());
+  });
+}
+if (els.btnExportMd) {
+  els.btnExportMd.addEventListener('click', () => exportBookMarkdown(state.activeMeta));
+}
 
 els.btnPrev.addEventListener('click', () =>
   reader.renderChapter(state.chapterIndex - 1, null, { recordHistory: true }),
@@ -679,8 +852,8 @@ els.btnFooterNext.addEventListener('click', () =>
 els.btnZoomIn.addEventListener('click', () => setFontScale(state.fontScale + 10));
 els.btnZoomOut.addEventListener('click', () => setFontScale(state.fontScale - 10));
 
-els.btnAddBookmark.addEventListener('click', openBookmarkModal);
-els.btnDrawerAddBm.addEventListener('click', openBookmarkModal);
+els.btnAddBookmark.addEventListener('click', () => openBookmarkModal());
+els.btnDrawerAddBm.addEventListener('click', () => openBookmarkModal());
 els.btnBmClose.addEventListener('click', closeBookmarkModal);
 els.btnBmCancel.addEventListener('click', closeBookmarkModal);
 els.bmModal.addEventListener('click', (e) => {
@@ -729,6 +902,11 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key === 'ArrowRight') {
     e.preventDefault();
     reader.renderChapter(state.chapterIndex + 1, null, { recordHistory: true });
+  } else if (e.key === '/') {
+    e.preventDefault();
+    reader.setTocOpen(true);
+    reader.switchDrawerTab('search');
+    requestAnimationFrame(() => els.bookSearchInput?.focus());
   }
 });
 

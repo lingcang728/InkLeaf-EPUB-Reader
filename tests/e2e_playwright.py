@@ -299,10 +299,58 @@ def run_tests() -> None:
 
             page.click("#btn-add-bookmark")
             page.wait_for_selector("#bm-modal:not([hidden])")
-            page.fill("#bm-note-input", "关键测试位置")
+            page.fill("#bm-note-input", "关键测试位置\n第二行笔记内容")
             page.click('#bm-form button[type="submit"]')
             page.wait_for_selector("#bm-modal", state="hidden")
             assert page.text_content("#drawer-bm-count").strip() == "1"
+
+            # 4b. Full-book search -> click Chapter 2 hit -> lands on Ch 2 with <mark class="search-hit">
+            page.click("#btn-search-book")
+            page.wait_for_selector("#search-panel:not([hidden])")
+            page.fill("#book-search-input", "Second chapter text")
+            page.wait_for_function("() => document.querySelectorAll('#book-search-results .search-hit-item').length >= 1")
+            page.locator("#book-search-results .search-hit-item").first.click()
+            page.wait_for_function("() => document.getElementById('chapter-counter').textContent.includes('2 / 2')")
+            assert page.locator("#epub-content mark.search-hit").count() >= 1
+
+            # 4c. Text selection -> floating bar -> Sage highlight -> click mark to edit note -> persists across chapter reload
+            page.evaluate(
+                """() => {
+                    const p = document.querySelector('#epub-content [data-block-id]');
+                    const range = document.createRange();
+                    const tn = p.firstChild;
+                    range.setStart(tn, 0);
+                    range.setEnd(tn, Math.min(12, tn.textContent.length));
+                    const sel = window.getSelection();
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                    document.dispatchEvent(new Event('selectionchange'));
+                }"""
+            )
+            page.wait_for_selector("#selection-bar:not([hidden])", timeout=3000)
+            page.click('#selection-bar [data-hl-color="sage"]')
+            page.wait_for_function("() => document.querySelectorAll('#epub-content mark.hl-mark.hl-sage').length >= 1")
+            assert page.text_content("#drawer-bm-count").strip() == "2"
+
+            # Click inline highlight mark -> opens edit modal -> saves multi-line note
+            page.locator("#epub-content mark.hl-mark.hl-sage").first.click()
+            page.wait_for_selector("#bm-modal:not([hidden])")
+            page.fill("#bm-note-input", "高亮编辑笔记\n来自 Gemini 的总结")
+            page.click('#bm-form button[type="submit"]')
+            page.wait_for_selector("#bm-modal", state="hidden")
+
+            # Verify Markdown export triggers download cleanly (drawer is open from search at 1440px)
+            if not page.locator("#toc-drawer.open").count():
+                page.click("#btn-toc")
+            page.click("#tab-bookmarks")
+            with page.expect_download() as dl_info:
+                page.click("#btn-export-md")
+            dl = dl_info.value
+            assert dl.suggested_filename.endswith("-notes.md")
+            page.click("#btn-toc-close")
+
+            page.click("#btn-prev")
+            page.wait_for_function("() => document.getElementById('chapter-counter').textContent.includes('1 / 2')")
 
             # 5. Back to shelf -> batch import 2 unread books -> Book A MUST remain "Recently Read"!
             page.click("#btn-back-shelf")
@@ -343,7 +391,7 @@ def run_tests() -> None:
             page.click("#btn-recent-jump")
             page.wait_for_selector("#jump-modal:not([hidden])")
             page.wait_for_function("() => document.querySelectorAll('#jump-chapters-list .toc-item').length === 2")
-            assert page.text_content("#jump-bm-count").strip() == "1"
+            assert page.text_content("#jump-bm-count").strip() == "2"
             page.click("#btn-jump-close")
 
             # Open Book B and verify global fontScale (110%) carried over
