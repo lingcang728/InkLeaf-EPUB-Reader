@@ -1,18 +1,14 @@
 // InkLeaf Reader (墨叶阅读) — App Shell, View Lifecycle, Theme/Typography/Language & Event Wiring.
-import { buildBookNotesMarkdown } from './lib/annotations.js';
-import {
-  buildAllNotesMarkdown,
-  buildLibraryBackupPayload,
-  computeBackupMerge,
-} from './lib/backup.js';
+import { buildBookNotesMarkdown, buildBookmarkItemElement } from './lib/annotations.js';
+import { createDataModalController } from './lib/backup.js';
 import {
   FILES_STORE,
   META_STORE,
+  getBookPercent,
   idbGet,
   idbPutMeta,
   pickNewerProgress,
   readLocalProgress,
-  writeLocalProgress,
 } from './lib/db.js';
 import { cleanText, parseEpubStructure } from './lib/epub.js';
 import { LANG_KEY, detectInitialLang, translate } from './lib/i18n.js';
@@ -240,78 +236,8 @@ function formatRelativeTime(ts) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-function createBookmarkElement(bm, { onOpen, onEdit, onDelete }) {
-  const item = document.createElement('div');
-  item.className = 'bm-item';
-  item.addEventListener('click', onOpen);
-
-  const top = document.createElement('div');
-  top.className = 'bm-item-top';
-
-  const noteTitle = document.createElement('div');
-  noteTitle.className = 'bm-item-note';
-  if (bm.color) {
-    const dot = document.createElement('span');
-    dot.className = 'bm-color-dot hl-dot-' + bm.color;
-    noteTitle.appendChild(dot);
-  }
-  const headingText = bm.note
-    ? cleanText(bm.note.split(/\r?\n/)[0], 56)
-    : bm.chapterTitle || t('fallbackChapter', { n: bm.chapterIndex + 1 });
-  noteTitle.appendChild(document.createTextNode((bm.color ? '' : '★ ') + headingText));
-
-  const actions = document.createElement('div');
-  actions.className = 'bm-item-actions';
-  if (onEdit) {
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.className = 'bm-edit-btn';
-    editBtn.textContent = t('bmEditBtn');
-    editBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      onEdit();
-    });
-    actions.appendChild(editBtn);
-  }
-
-  const del = document.createElement('button');
-  del.type = 'button';
-  del.className = 'danger-btn';
-  del.textContent = t('cardDelete');
-  del.addEventListener('click', (e) => {
-    e.stopPropagation();
-    onDelete();
-  });
-  actions.appendChild(del);
-
-  top.appendChild(noteTitle);
-  top.appendChild(actions);
-
-  const quote = document.createElement('p');
-  quote.className = 'bm-item-quote';
-  quote.textContent = bm.quote || bm.exactText || bm.chapterTitle || t('fallbackMarkedSpot');
-
-  item.appendChild(top);
-  item.appendChild(quote);
-
-  if (bm.note && bm.note.includes('\n')) {
-    const body = document.createElement('div');
-    body.className = 'bm-note-body';
-    body.textContent = bm.note;
-    item.appendChild(body);
-  }
-
-  const metaRow = document.createElement('div');
-  metaRow.className = 'bm-item-meta';
-  const chSpan = document.createElement('span');
-  chSpan.textContent = bm.chapterTitle || t('fallbackChapter', { n: bm.chapterIndex + 1 });
-  const timeSpan = document.createElement('span');
-  timeSpan.textContent = formatRelativeTime(bm.createdAt);
-  metaRow.appendChild(chSpan);
-  metaRow.appendChild(timeSpan);
-
-  item.appendChild(metaRow);
-  return item;
+function createBookmarkElement(bm, callbacks) {
+  return buildBookmarkItemElement(bm, { t, formatRelativeTime, ...callbacks });
 }
 
 function downloadTextFile(filename, content, mime = 'text/markdown;charset=utf-8') {
@@ -374,6 +300,89 @@ els.imageLightbox.addEventListener('click', (e) => {
   if (e.target === els.imageLightbox) closeImageLightbox();
 });
 
+// ==================== EXTENSION POPUP SNAPSHOT & DEEP-LINK ROUTER ====================
+function publishExtensionSnapshot() {
+  try {
+    const sourceBooks =
+      state.activeMeta && state.books.length
+        ? state.books.map((b) => (b.key === state.activeMeta.key ? state.activeMeta : b))
+        : state.books;
+    const books = sourceBooks.slice(0, 60).map((b) => ({
+      key: b.key,
+      title: b.title || '',
+      author: b.author || '',
+      folder: b.folder || '',
+      percent: getBookPercent(b),
+      chapterIndex: (b.progress && b.progress.chapterIndex) || 0,
+      chapterTitle: (b.progress && b.progress.chapterTitle) || '',
+      lastReadAt: b.lastReadAt || 0,
+      bookmarks: (Array.isArray(b.bookmarks) ? b.bookmarks : []).slice(0, 6).map((bm) => ({
+        id: bm.id,
+        chapterIndex: bm.chapterIndex || 0,
+        chapterTitle: bm.chapterTitle || '',
+        quote: cleanText(bm.quote || bm.exactText || '', 120),
+        note: cleanText(bm.note || '', 120),
+        color: bm.color || null,
+        createdAt: bm.createdAt || 0,
+      })),
+    }));
+    window.postMessage(
+      {
+        source: 'inkleaf-reader',
+        type: 'SHELF_SNAPSHOT',
+        payload: { updatedAt: Date.now(), lang: state.lang, totalBooks: sourceBooks.length, books },
+      },
+      window.location.origin,
+    );
+  } catch {}
+}
+
+function parseDeepLinkHash() {
+  const raw = String(location.hash || '').replace(/^#/, '');
+  if (!raw || !raw.includes('book=')) return null;
+  const params = new URLSearchParams(raw);
+  const bookKey = params.get('book');
+  if (!bookKey) return null;
+  const chRaw = params.get('ch');
+  const ch = chRaw !== null && chRaw !== '' && Number.isFinite(Number(chRaw)) ? Number(chRaw) : null;
+  const bmId = params.get('bm') || '';
+  return { bookKey, ch, bmId };
+}
+
+async function handleDeepLinkIfPresent() {
+  const target = parseDeepLinkHash();
+  if (!target) return;
+  try {
+    history.replaceState(history.state, '', location.pathname + location.search);
+  } catch {}
+  const meta = state.books.find((b) => b.key === target.bookKey);
+  let jumpTarget = null;
+  if (target.bmId && meta && Array.isArray(meta.bookmarks)) {
+    const bm = meta.bookmarks.find((x) => x.id === target.bmId);
+    if (bm) {
+      jumpTarget = {
+        chapterIndex: bm.chapterIndex,
+        anchor: bm.anchor || null,
+        scrollTop: bm.scrollTop || 0,
+      };
+    }
+  }
+  if (!jumpTarget && typeof target.ch === 'number') {
+    jumpTarget = { chapterIndex: target.ch, anchor: null, scrollTop: 0 };
+  }
+  await openBookByKey(target.bookKey, jumpTarget);
+}
+
+window.addEventListener('message', (e) => {
+  if (e.source !== window || e.origin !== window.location.origin) return;
+  if (e.data && e.data.source === 'inkleaf-ext' && e.data.type === 'REQUEST_SNAPSHOT') {
+    publishExtensionSnapshot();
+  }
+});
+window.addEventListener('hashchange', () => {
+  handleDeepLinkIfPresent();
+});
+
 const reader = createReaderController({
   state,
   els,
@@ -403,6 +412,7 @@ const reader = createReaderController({
     await idbPutMeta(state.activeMeta);
     reader.renderReaderBookmarks();
     reader.refreshChapterHighlights();
+    publishExtensionSnapshot();
     showToast(t('toastHlSaved'));
   },
   onOpenNoteForSelection: (draft) => {
@@ -519,6 +529,7 @@ async function openBookByKey(bookKey, jumpTarget) {
     }
 
     await reader.renderChapter(startChapter, restore);
+    publishExtensionSnapshot();
     if (showedOpeningToast) els.toast.hidden = true;
   } catch (err) {
     showToast(t('toastOpenFailed', { err: err && err.message ? err.message : '' }), 5000);
@@ -552,6 +563,7 @@ async function closeReaderToShelf(save = true, { fromPopstate = false } = {}) {
     pushedHistoryEntry = false;
   }
   await shelf.loadLibraryMeta();
+  publishExtensionSnapshot();
 }
 
 const shelf = createShelfController({
@@ -784,6 +796,7 @@ els.bmForm.addEventListener('submit', async (e) => {
       closeBookmarkModal();
       reader.renderReaderBookmarks();
       reader.refreshChapterHighlights();
+      publishExtensionSnapshot();
       showToast(t('toastBmUpdated'));
     }
     return;
@@ -810,6 +823,7 @@ els.bmForm.addEventListener('submit', async (e) => {
   closeBookmarkModal();
   reader.renderReaderBookmarks();
   reader.refreshChapterHighlights();
+  publishExtensionSnapshot();
   showToast(bm.color ? t('toastHlSaved') : t('toastBmSaved'));
 });
 
@@ -896,156 +910,29 @@ window.addEventListener('popstate', () => {
   }
 });
 
-function formatStorageBytes(bytes) {
-  const n = Number(bytes || 0);
-  if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
-  if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
-  return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
-}
-
-async function refreshDataModalStorageInfo() {
-  if (!els.dataStorageText) return;
-  els.dataStorageText.textContent = t('dataStorageReading');
-  if (navigator.storage && navigator.storage.estimate) {
-    try {
-      const est = await navigator.storage.estimate();
-      els.dataStorageText.textContent = t('dataStorageUsage', {
-        used: formatStorageBytes(est.usage || 0),
-        quota: formatStorageBytes(est.quota || 0),
-      });
-    } catch {
-      els.dataStorageText.textContent = t('dataStorageUnavailable');
-    }
-  } else {
-    els.dataStorageText.textContent = t('dataStorageUnavailable');
-  }
-
-  if (navigator.storage && navigator.storage.persisted) {
-    try {
-      const persisted = await navigator.storage.persisted();
-      els.dataPersistText.textContent = persisted
-        ? t('dataPersistGranted')
-        : t('dataPersistDefault');
-      els.btnEnablePersist.hidden = persisted || !navigator.storage.persist;
-    } catch {
-      els.dataPersistText.textContent = '';
-      els.btnEnablePersist.hidden = true;
-    }
-  } else {
-    els.dataPersistText.textContent = '';
-    els.btnEnablePersist.hidden = true;
-  }
-}
-
-function openDataModal() {
-  els.dataModal.hidden = false;
-  refreshDataModalStorageInfo();
-}
-
-function closeDataModal() {
-  els.dataModal.hidden = true;
-}
-
-if (els.btnDataShelf) els.btnDataShelf.addEventListener('click', openDataModal);
-if (els.btnDataClose) els.btnDataClose.addEventListener('click', closeDataModal);
-if (els.dataModal) {
-  els.dataModal.addEventListener('click', (e) => {
-    if (e.target === els.dataModal) closeDataModal();
-  });
-}
-if (els.btnEnablePersist) {
-  els.btnEnablePersist.addEventListener('click', async () => {
-    if (!navigator.storage || !navigator.storage.persist) return;
-    const ok = await navigator.storage.persist().catch(() => false);
-    showToast(ok ? t('toastPersistGranted') : t('toastPersistDenied'), 4200);
-    refreshDataModalStorageInfo();
-  });
-}
-if (els.btnExportBackup) {
-  els.btnExportBackup.addEventListener('click', () => {
-    const payload = buildLibraryBackupPayload(state.books, {
-      themeMode: state.themeMode,
-      fontFamily: state.fontFamily,
-      fontScale: state.fontScale,
-      lineHeightMode: state.lineHeightMode,
-      pageWidthMode: state.pageWidthMode,
-      imgMode: state.imgMode,
-    });
-    const dateStr = new Date().toISOString().slice(0, 10);
-    downloadTextFile(
-      `inkleaf-backup-${dateStr}.json`,
-      JSON.stringify(payload, null, 2),
-      'application/json;charset=utf-8',
-    );
-    showToast(t('toastBackupExported', { n: state.books.length }));
-  });
-}
-if (els.btnExportAllNotes) {
-  els.btnExportAllNotes.addEventListener('click', () => {
-    const md = buildAllNotesMarkdown(state.books, state.lang);
-    if (!md) {
-      showToast(t('toastNoLibraryNotes'));
-      return;
-    }
-    const dateStr = new Date().toISOString().slice(0, 10);
-    downloadTextFile(`inkleaf-all-notes-${dateStr}.md`, md);
-    showToast(t('toastAllNotesExported'));
-  });
-}
-if (els.btnImportBackup) {
-  els.btnImportBackup.addEventListener('click', () => els.backupFileInput?.click());
-}
-if (els.backupFileInput) {
-  els.backupFileInput.addEventListener('change', async (e) => {
-    const file = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const parsed = JSON.parse(await file.text());
-      const res = computeBackupMerge(parsed, state.books);
-      for (const rec of res.updatedBooks) {
-        await idbPutMeta(rec);
-        if (rec.progress) writeLocalProgress(rec.key, rec.progress);
-      }
-      for (const pending of res.pendingProgressEntries) {
-        writeLocalProgress(pending.key, pending.progress);
-      }
-      if (res.preferences) {
-        const p = res.preferences;
-        if (['dark', 'sepia', 'light', 'system'].includes(p.themeMode)) setThemeMode(p.themeMode);
-        if (['sans', 'serif'].includes(p.fontFamily)) setFontFamily(p.fontFamily);
-        if (typeof p.fontScale === 'number') setFontScale(p.fontScale);
-        if (['compact', 'normal', 'relaxed'].includes(p.lineHeightMode)) setLineHeightMode(p.lineHeightMode);
-        if (['narrow', 'medium', 'wide'].includes(p.pageWidthMode)) setPageWidthMode(p.pageWidthMode);
-        if (['original', 'dim', 'invert'].includes(p.imgMode)) setImgMode(p.imgMode);
-      }
-      await shelf.loadLibraryMeta();
-      closeDataModal();
-      showToast(
-        res.unmatchedBooks > 0
-          ? t('toastBackupRestoredUnmatched', {
-              matched: res.matchedBooks,
-              notes: res.addedNotes,
-              unmatched: res.unmatchedBooks,
-            })
-          : t('toastBackupRestored', {
-              matched: res.matchedBooks,
-              notes: res.addedNotes,
-            }),
-        5500,
-      );
-    } catch (err) {
-      const msg = err && err.message === 'errInvalidBackup' ? t('errInvalidBackup') : t('errInvalidBackup');
-      showToast(msg, 4500);
-    }
-  });
-}
+const dataModal = createDataModalController({
+  state,
+  els,
+  t,
+  showToast,
+  downloadTextFile,
+  applyRestoredPreferences: (p) => {
+    if (['dark', 'sepia', 'light', 'system'].includes(p.themeMode)) setThemeMode(p.themeMode);
+    if (['sans', 'serif'].includes(p.fontFamily)) setFontFamily(p.fontFamily);
+    if (typeof p.fontScale === 'number') setFontScale(p.fontScale);
+    if (['compact', 'normal', 'relaxed'].includes(p.lineHeightMode)) setLineHeightMode(p.lineHeightMode);
+    if (['narrow', 'medium', 'wide'].includes(p.pageWidthMode)) setPageWidthMode(p.pageWidthMode);
+    if (['original', 'dim', 'invert'].includes(p.imgMode)) setImgMode(p.imgMode);
+  },
+  loadLibraryMeta: shelf.loadLibraryMeta,
+  onLibraryChanged: publishExtensionSnapshot,
+});
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (!els.imageLightbox.hidden) return closeImageLightbox();
     if (!els.settingsPopover.hidden) return setSettingsOpen(false);
-    if (!els.dataModal.hidden) return closeDataModal();
+    if (!els.dataModal.hidden) return dataModal.close();
     if (!els.bmModal.hidden) return closeBookmarkModal();
     if (!els.jumpModal.hidden) return shelf.closeJumpModal();
     if (!els.batchModal.hidden && !state.batchRunning) return importer.closeBatchModal();
@@ -1098,4 +985,7 @@ if (
 }
 
 applyLanguage();
-shelf.loadLibraryMeta();
+shelf.loadLibraryMeta().then(() => {
+  publishExtensionSnapshot();
+  handleDeepLinkIfPresent();
+});

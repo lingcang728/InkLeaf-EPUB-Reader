@@ -6,9 +6,7 @@
     <title>Privacy Policy · InkLeaf Reader</title>
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <style>
-      :root {
-        color-scheme: dark;
-      }
+      :root { color-scheme: dark; }
       * { box-sizing: border-box; }
       body {
         margin: 0;
@@ -49,24 +47,25 @@
         <img src="./icon.svg" width="36" height="36" alt="InkLeaf Reader" />
         <div>
           <h1>InkLeaf Reader — Privacy Policy / 隐私政策</h1>
-          <div class="meta">Effective Date: December 30, 2026 · <a href="./">Back to InkLeaf Reader</a></div>
+          <div class="meta">Effective Date: January 1, 2027 · <a href="./">Back to InkLeaf Reader</a></div>
         </div>
       </header>
 
       <h2>1. Local-First, Zero Book Upload</h2>
       <p>
-        InkLeaf Reader processes all EPUB files entirely inside your browser. Your EPUB books, covers, reading progress, bookmarks, and folder selections are stored exclusively in your browser's local storage (IndexedDB and localStorage). We never upload, read, collect, or transmit your books or reading history to any server.
+        InkLeaf Reader processes all EPUB files entirely inside your browser. Your EPUB books, covers, reading progress, highlights, notes, folder categories, and JSON backups are stored exclusively on your local device (browser IndexedDB and localStorage). We never upload, read, collect, or transmit your books or reading history to any server.
       </p>
 
       <h2>2. Minimal Permissions</h2>
       <ul>
-        <li><strong>Single-origin host permission (<code>https://lingcang728.github.io/InkLeaf-EPUB-Reader/*</code>)</strong>: Used solely so clicking the extension icon can focus an already-open InkLeaf Reader tab instead of opening duplicate tabs.</li>
-        <li>InkLeaf Reader does <strong>not</strong> request <code>tabs</code>, <code>storage</code>, or broad website permissions, and does not read your browsing history or other websites.</li>
+        <li><strong><code>storage</code></strong>: Stores a lightweight local summary of your bookshelf (book titles, reading percentages, and recent saved spots — never EPUB book files) inside Chrome's local extension storage so the toolbar Mini-Bookshelf popup can search books and jump directly to saved spots from any tab.</li>
+        <li><strong>Single-origin host permission &amp; content script (<code>https://lingcang728.github.io/InkLeaf-EPUB-Reader/*</code>)</strong>: Runs solely on InkLeaf Reader's own page to sync the local bookshelf summary to the toolbar popup and focus an already-open reader tab when jumping to a book or note.</li>
+        <li>InkLeaf Reader does <strong>not</strong> request <code>tabs</code>, browsing history, or broad website permissions, and never accesses any other website you visit.</li>
       </ul>
 
       <h2>3. No Tracking, No Ads, No External API Calls</h2>
       <p>
-        InkLeaf Reader does not include third-party analytics, advertising SDKs, behavioral tracking, or remote backend APIs. After loading the static shell, everything works offline locally inside Chrome. We do not collect, sell, or transfer any user data.
+        InkLeaf Reader contains zero third-party analytics, advertising SDKs, behavioral tracking, or remote backend APIs. After loading the static shell, everything works offline locally inside Chrome. We do not collect, sell, or transfer any user data.
       </p>
 
       <h2>4. Contact</h2>
@@ -79,10 +78,10 @@
 
       <h2>中文说明</h2>
       <p>
-        墨叶阅读（InkLeaf Reader）是一款纯本地优先的 EPUB 阅读器。您导入的所有电子书文件、封面、书架列表、阅读进度与重要位置（书签）均 100% 保存在您本地浏览器的 IndexedDB 与 localStorage 中，绝不上传至任何服务器。
+        墨叶阅读（InkLeaf Reader）是一款纯本地优先的 EPUB 阅读器。您导入的所有电子书文件、封面、分类、阅读进度、正文高亮与多行笔记均 100% 保存在您本地浏览器的 IndexedDB 与 localStorage 中，绝不上传至任何服务器。
       </p>
       <p>
-        本扩展不申请浏览历史（<code>tabs</code>）、本地存储或任意第三方网站权限，仅保留单域名 <code>lingcang728.github.io/InkLeaf-EPUB-Reader/*</code> 权限用于在点击工具栏图标时复用已打开的书架标签页。我们不接入任何统计、广告或第三方接口，不收集或出售任何用户数据。
+        本扩展不申请浏览历史（<code>tabs</code>）或任意第三方网站权限，仅申请 <code>storage</code> 与单域名 <code>lingcang728.github.io/InkLeaf-EPUB-Reader/*</code> 权限，专门用于把您的本地书名、阅读进度与最近笔记摘要同步到浏览器工具栏的「迷你书架」弹窗，便于在任意网页随时搜索并一键直达对应章节或笔记。我们不接入任何统计、广告或第三方接口，不收集或出售任何用户数据。
       </p>
     </main>
   </body>

@@ -1,7 +1,7 @@
 // Library JSON backup & restore (progress, highlights, notes, folder categories, preferences)
 // and combined Markdown digest export.
 import { buildBookNotesMarkdown } from './annotations.js';
-import { pickNewerProgress } from './db.js';
+import { idbPutMeta, pickNewerProgress, writeLocalProgress } from './db.js';
 
 export const BACKUP_FORMAT = 'inkleaf-backup';
 export const BACKUP_VERSION = 1;
@@ -174,3 +174,156 @@ export function buildAllNotesMarkdown(books, lang = 'zh') {
     : `# InkLeaf Reader — All Reading Notes (${dateStr})\n\n${withNotes.length} books\n\n`;
   return header + withNotes.map((b) => buildBookNotesMarkdown(b, lang)).join('\n');
 }
+
+function formatStorageBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
+  if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+}
+
+export function createDataModalController({
+  state,
+  els,
+  t,
+  showToast,
+  downloadTextFile,
+  applyRestoredPreferences,
+  loadLibraryMeta,
+  onLibraryChanged,
+}) {
+  async function refreshStorageInfo() {
+    if (!els.dataStorageText) return;
+    els.dataStorageText.textContent = t('dataStorageReading');
+    if (navigator.storage && navigator.storage.estimate) {
+      try {
+        const est = await navigator.storage.estimate();
+        els.dataStorageText.textContent = t('dataStorageUsage', {
+          used: formatStorageBytes(est.usage || 0),
+          quota: formatStorageBytes(est.quota || 0),
+        });
+      } catch {
+        els.dataStorageText.textContent = t('dataStorageUnavailable');
+      }
+    } else {
+      els.dataStorageText.textContent = t('dataStorageUnavailable');
+    }
+
+    if (navigator.storage && navigator.storage.persisted) {
+      try {
+        const persisted = await navigator.storage.persisted();
+        els.dataPersistText.textContent = persisted
+          ? t('dataPersistGranted')
+          : t('dataPersistDefault');
+        els.btnEnablePersist.hidden = persisted || !navigator.storage.persist;
+      } catch {
+        els.dataPersistText.textContent = '';
+        els.btnEnablePersist.hidden = true;
+      }
+    } else {
+      els.dataPersistText.textContent = '';
+      els.btnEnablePersist.hidden = true;
+    }
+  }
+
+  function open() {
+    els.dataModal.hidden = false;
+    refreshStorageInfo();
+  }
+
+  function close() {
+    els.dataModal.hidden = true;
+  }
+
+  if (els.btnDataShelf) els.btnDataShelf.addEventListener('click', open);
+  if (els.btnDataClose) els.btnDataClose.addEventListener('click', close);
+  if (els.dataModal) {
+    els.dataModal.addEventListener('click', (e) => {
+      if (e.target === els.dataModal) close();
+    });
+  }
+  if (els.btnEnablePersist) {
+    els.btnEnablePersist.addEventListener('click', async () => {
+      if (!navigator.storage || !navigator.storage.persist) return;
+      const ok = await navigator.storage.persist().catch(() => false);
+      showToast(ok ? t('toastPersistGranted') : t('toastPersistDenied'), 4200);
+      refreshStorageInfo();
+    });
+  }
+  if (els.btnExportBackup) {
+    els.btnExportBackup.addEventListener('click', () => {
+      const payload = buildLibraryBackupPayload(state.books, {
+        themeMode: state.themeMode,
+        fontFamily: state.fontFamily,
+        fontScale: state.fontScale,
+        lineHeightMode: state.lineHeightMode,
+        pageWidthMode: state.pageWidthMode,
+        imgMode: state.imgMode,
+      });
+      const dateStr = new Date().toISOString().slice(0, 10);
+      downloadTextFile(
+        `inkleaf-backup-${dateStr}.json`,
+        JSON.stringify(payload, null, 2),
+        'application/json;charset=utf-8',
+      );
+      showToast(t('toastBackupExported', { n: state.books.length }));
+    });
+  }
+  if (els.btnExportAllNotes) {
+    els.btnExportAllNotes.addEventListener('click', () => {
+      const md = buildAllNotesMarkdown(state.books, state.lang);
+      if (!md) {
+        showToast(t('toastNoLibraryNotes'));
+        return;
+      }
+      const dateStr = new Date().toISOString().slice(0, 10);
+      downloadTextFile(`inkleaf-all-notes-${dateStr}.md`, md);
+      showToast(t('toastAllNotesExported'));
+    });
+  }
+  if (els.btnImportBackup) {
+    els.btnImportBackup.addEventListener('click', () => els.backupFileInput?.click());
+  }
+  if (els.backupFileInput) {
+    els.backupFileInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        const res = computeBackupMerge(parsed, state.books);
+        for (const rec of res.updatedBooks) {
+          await idbPutMeta(rec);
+          if (rec.progress) writeLocalProgress(rec.key, rec.progress);
+        }
+        for (const pending of res.pendingProgressEntries) {
+          writeLocalProgress(pending.key, pending.progress);
+        }
+        if (res.preferences && applyRestoredPreferences) {
+          applyRestoredPreferences(res.preferences);
+        }
+        await loadLibraryMeta();
+        if (onLibraryChanged) onLibraryChanged();
+        close();
+        showToast(
+          res.unmatchedBooks > 0
+            ? t('toastBackupRestoredUnmatched', {
+                matched: res.matchedBooks,
+                notes: res.addedNotes,
+                unmatched: res.unmatchedBooks,
+              })
+            : t('toastBackupRestored', {
+                matched: res.matchedBooks,
+                notes: res.addedNotes,
+              }),
+          5500,
+        );
+      } catch {
+        showToast(t('errInvalidBackup'), 4500);
+      }
+    });
+  }
+
+  return { open, close };
+}
+

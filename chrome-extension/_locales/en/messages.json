@@ -8,11 +8,11 @@
     "description": "Short extension name"
   },
   "extDescription": {
-    "message": "Local dark EPUB reader. Native DOM works with Chrome's Ask Gemini sidebar for text & screenshot Q&A, plus full-folder import.",
+    "message": "Local dark EPUB reader & quick-jump shelf popup built for Chrome Ask Gemini, with full-book search, highlights & Markdown notes.",
     "description": "Extension description in English (<=132 chars)"
   },
   "actionTitle": {
-    "message": "Open InkLeaf Reader",
+    "message": "InkLeaf Mini Bookshelf",
     "description": "Toolbar button tooltip"
   }
 }

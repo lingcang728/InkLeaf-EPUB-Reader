@@ -7,30 +7,35 @@ import vm from 'node:vm';
 import { parseZipFromBlob } from '../docs/lib/zip.js';
 import { EXT_DIR, packExtensionZip, validateExtensionDir } from '../scripts/pack-extension.mjs';
 
-test('chrome-extension manifest uses minimal MV3 permissions (no tabs, storage, or broad host_permissions)', () => {
+test('chrome-extension manifest uses minimal MV3 permissions (storage only + single-origin host/sync)', () => {
   const manifest = validateExtensionDir(EXT_DIR);
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.default_locale, 'en');
-  assert.equal(manifest.permissions, undefined);
-  assert.equal(manifest.content_scripts, undefined);
+  assert.deepEqual(manifest.permissions, ['storage']);
+  assert.equal(manifest.action?.default_popup, 'popup.html');
   assert.deepEqual(manifest.host_permissions, [
     'https://lingcang728.github.io/InkLeaf-EPUB-Reader/*',
   ]);
+  assert.equal(manifest.content_scripts?.length, 1);
+  assert.deepEqual(manifest.content_scripts[0].matches, [
+    'https://lingcang728.github.io/InkLeaf-EPUB-Reader/*',
+  ]);
+  assert.deepEqual(manifest.content_scripts[0].js, ['sync.js']);
   assert.equal(fs.existsSync(path.join(EXT_DIR, 'bridge.js')), false);
 });
 
-test('chrome-extension/background.js has valid syntax and opens or focuses the reader tab', async () => {
+test('chrome-extension/background.js handles OPEN_READER deep-link messages and focuses existing tabs', async () => {
   const src = fs.readFileSync(path.join(EXT_DIR, 'background.js'), 'utf8');
-  let onClickHandler = null;
+  let onMessageHandler = null;
   const calls = [];
   const fakeTabs = [];
 
   const sandbox = {
     chrome: {
-      action: {
-        onClicked: {
+      runtime: {
+        onMessage: {
           addListener(fn) {
-            onClickHandler = fn;
+            onMessageHandler = fn;
           },
         },
       },
@@ -46,7 +51,7 @@ test('chrome-extension/background.js has valid syntax and opens or focuses the r
           return tab;
         },
         async update(id, opts) {
-          calls.push(['update', id, opts.active]);
+          calls.push(['update', id, opts.active, opts.url || null]);
           return { id };
         },
       },
@@ -59,39 +64,49 @@ test('chrome-extension/background.js has valid syntax and opens or focuses the r
   };
 
   vm.runInNewContext(src, sandbox, { filename: 'background.js' });
-  assert.equal(typeof onClickHandler, 'function');
+  assert.equal(typeof onMessageHandler, 'function');
 
-  // First click: no open tab -> creates reader tab
-  onClickHandler();
-  await new Promise((r) => setTimeout(r, 20));
+  // First click: no open tab -> creates reader tab with book deep-link
+  await new Promise((resolve) => {
+    onMessageHandler({ type: 'OPEN_READER', hash: '#book=abc' }, {}, resolve);
+  });
   assert.deepEqual(calls, [
     ['query', 'https://lingcang728.github.io/InkLeaf-EPUB-Reader/*'],
-    ['create', 'https://lingcang728.github.io/InkLeaf-EPUB-Reader/'],
+    ['create', 'https://lingcang728.github.io/InkLeaf-EPUB-Reader/#book=abc'],
   ]);
 
-  // Second click: reader tab exists -> focuses existing tab instead of duplicating
+  // Second click: reader tab exists -> updates hash & focuses existing tab
   calls.length = 0;
-  onClickHandler();
-  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((resolve) => {
+    onMessageHandler({ type: 'OPEN_READER', hash: '#book=xyz&ch=2' }, {}, resolve);
+  });
   assert.deepEqual(calls, [
     ['query', 'https://lingcang728.github.io/InkLeaf-EPUB-Reader/*'],
-    ['update', 1, true],
+    ['update', 1, true, 'https://lingcang728.github.io/InkLeaf-EPUB-Reader/#book=xyz&ch=2'],
     ['focusWindow', 10, true],
   ]);
 });
 
-test('packExtensionZip produces a valid ZIP matching every file in chrome-extension/', async () => {
+test('packExtensionZip produces a valid ZIP matching every runtime file in chrome-extension/', async () => {
   const tmpZip = path.join(os.tmpdir(), `inkleaf-ext-test-${Date.now()}.zip`);
   try {
     const res = packExtensionZip(EXT_DIR, tmpZip);
-    assert.ok(res.fileCount >= 7);
+    assert.ok(res.fileCount >= 11);
     const zipBytes = fs.readFileSync(tmpZip);
     const parsed = await parseZipFromBlob(new Blob([zipBytes]));
 
-    assert.equal(await parsed.readEntry('README.txt'), null, 'README.txt should be excluded from CWS zip');
+    assert.equal(
+      await parsed.readEntry('README.txt'),
+      null,
+      'README.txt should be excluded from CWS zip',
+    );
     for (const rel of [
       'manifest.json',
       'background.js',
+      'sync.js',
+      'popup.html',
+      'popup.css',
+      'popup.js',
       '_locales/en/messages.json',
       '_locales/zh_CN/messages.json',
       'icons/icon16.png',

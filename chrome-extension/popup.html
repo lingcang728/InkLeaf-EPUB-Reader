@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>InkLeaf Reader</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="pop-header">
+      <div class="pop-brand">
+        <img src="icons/icon48.png" width="22" height="22" alt="" class="pop-icon" />
+        <span id="pop-title" class="pop-title">InkLeaf Reader</span>
+        <span id="pop-count" class="pop-pill" hidden>0</span>
+      </div>
+      <button id="btn-open-shelf" class="accent-btn" type="button">Open Shelf</button>
+    </header>
+
+    <div id="pop-search-wrap" class="pop-search-wrap" hidden>
+      <input id="pop-search" type="search" placeholder="Search books or notes…" aria-label="Search library" />
+      <div class="pop-tabs" role="tablist">
+        <button id="tab-books" class="pop-tab active" type="button" role="tab" aria-selected="true">Books</button>
+        <button id="tab-notes" class="pop-tab" type="button" role="tab" aria-selected="false">
+          <span id="tab-notes-label">Notes &amp; Spots</span>
+          <span id="notes-badge" class="pop-badge">0</span>
+        </button>
+      </div>
+    </div>
+
+    <main class="pop-body">
+      <div id="pop-empty" class="pop-empty">
+        <p id="pop-empty-title" class="empty-title">Your Local EPUB Bookshelf</p>
+        <p id="pop-empty-desc" class="empty-desc">
+          Open InkLeaf Reader in a Chrome tab and drop .epub files or folders. Books render as native DOM so Chrome Ask Gemini can read text and screenshots.
+        </p>
+        <button id="btn-empty-open" class="accent-btn full" type="button">Open InkLeaf Bookshelf</button>
+      </div>
+
+      <div id="books-list" class="pop-list" hidden></div>
+      <div id="notes-list" class="pop-list" hidden></div>
+      <div id="pop-no-match" class="pop-no-match" hidden>No matching items</div>
+    </main>
+
+    <footer class="pop-footer">
+      <span id="pop-tip">Tip: Open Chrome Ask Gemini side panel while reading</span>
+    </footer>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

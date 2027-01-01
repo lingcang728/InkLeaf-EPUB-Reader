@@ -471,7 +471,7 @@ def run_tests() -> None:
     assert not console_errors, f"Console errors: {console_errors}"
     assert not page_errors, f"Page errors: {page_errors}"
 
-    # 8. Real Chromium unpacked MV3 extension check (zero `tabs` permission, still matches reader tab)
+    # 8. Real Chromium unpacked MV3 extension check (storage only, single-origin host, interactive Popup Mini-Bookshelf)
     ext_dir = str((REPO_DIR / "chrome-extension").resolve())
     with tempfile.TemporaryDirectory() as udir:
         with sync_playwright() as p:
@@ -492,6 +492,41 @@ def run_tests() -> None:
             res = sw.evaluate(
                 """async () => {
                     const m = chrome.runtime.getManifest();
+                    const extId = chrome.runtime.id;
+                    await chrome.storage.local.set({
+                        inkleafSnapshot: {
+                            updatedAt: Date.now(),
+                            totalBooks: 2,
+                            books: [
+                                {
+                                    key: 'epub:100:abc',
+                                    title: 'Deep Work & Focus',
+                                    author: 'Cal Mercer',
+                                    percent: 42,
+                                    chapterIndex: 1,
+                                    chapterTitle: 'Chapter 2',
+                                    bookmarks: [{
+                                        id: 'bm-1',
+                                        chapterIndex: 1,
+                                        chapterTitle: 'Chapter 2',
+                                        quote: 'Native DOM highlight quote',
+                                        note: 'Key Gemini insight',
+                                        color: 'sage',
+                                        createdAt: Date.now(),
+                                    }],
+                                },
+                                {
+                                    key: 'epub:200:def',
+                                    title: 'Systems Design',
+                                    author: 'Martin K.',
+                                    percent: 0,
+                                    chapterIndex: 0,
+                                    chapterTitle: '',
+                                    bookmarks: [],
+                                },
+                            ],
+                        },
+                    });
                     const matchUrl = 'https://lingcang728.github.io/InkLeaf-EPUB-Reader/*';
                     const before = await chrome.tabs.query({ url: matchUrl });
                     const created = await chrome.tabs.create({
@@ -500,6 +535,7 @@ def run_tests() -> None:
                     });
                     const after = await chrome.tabs.query({ url: matchUrl });
                     return {
+                        extId,
                         permissions: m.permissions || [],
                         hostPermissions: m.host_permissions || [],
                         beforeCount: before.length,
@@ -509,13 +545,26 @@ def run_tests() -> None:
                     };
                 }"""
             )
-            ctx.close()
-            assert res["permissions"] == [], f"Unexpected permissions: {res}"
+            assert res["permissions"] == ["storage"], f"Unexpected permissions: {res}"
             assert res["hostPermissions"] == ["https://lingcang728.github.io/InkLeaf-EPUB-Reader/*"]
             assert res["beforeCount"] == 0
             assert res["afterCount"] == 1 and res["matchedId"] == res["createdId"], (
                 f"tabs.query failed without tabs permission: {res}"
             )
+
+            # Verify interactive Popup Mini-Bookshelf renders books, search & notes cleanly
+            pop = ctx.new_page()
+            pop_errors = []
+            pop.on("pageerror", lambda e: pop_errors.append(str(e)))
+            pop.goto(f"chrome-extension://{res['extId']}/popup.html", wait_until="domcontentloaded")
+            pop.wait_for_function("() => document.querySelectorAll('#books-list .book-row').length === 2")
+            pop.fill("#pop-search", "Deep Work")
+            pop.wait_for_function("() => document.querySelectorAll('#books-list .book-row').length === 1")
+            pop.fill("#pop-search", "")
+            pop.click("#tab-notes")
+            pop.wait_for_function("() => document.querySelectorAll('#notes-list .note-row').length === 1")
+            assert not pop_errors, f"Popup page errors: {pop_errors}"
+            ctx.close()
 
     print("E2E OK: hosted reader + real Chromium MV3 extension checks passed.")
 

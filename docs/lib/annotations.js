@@ -385,3 +385,84 @@ export function highlightSearchMatchInContainer(contentRoot, query, matchOrdinal
   }
   return null;
 }
+
+/**
+ * Renders a single bookmark/highlight card shared by the reader drawer and shelf jump modal.
+ */
+export function buildBookmarkItemElement(
+  bm,
+  { t, formatRelativeTime, onOpen, onEdit, onDelete },
+) {
+  const item = document.createElement('div');
+  item.className = 'bm-item';
+  item.addEventListener('click', onOpen);
+
+  const top = document.createElement('div');
+  top.className = 'bm-item-top';
+
+  const noteTitle = document.createElement('div');
+  noteTitle.className = 'bm-item-note';
+  if (bm.color) {
+    const dot = document.createElement('span');
+    dot.className = 'bm-color-dot hl-dot-' + bm.color;
+    noteTitle.appendChild(dot);
+  }
+  const headingText = bm.note
+    ? cleanText(bm.note.split(/\r?\n/)[0], 56)
+    : bm.chapterTitle || t('fallbackChapter', { n: bm.chapterIndex + 1 });
+  noteTitle.appendChild(document.createTextNode((bm.color ? '' : '★ ') + headingText));
+
+  const actions = document.createElement('div');
+  actions.className = 'bm-item-actions';
+  if (onEdit) {
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'bm-edit-btn';
+    editBtn.textContent = t('bmEditBtn');
+    editBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onEdit();
+    });
+    actions.appendChild(editBtn);
+  }
+
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'danger-btn';
+  del.textContent = t('cardDelete');
+  del.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onDelete();
+  });
+  actions.appendChild(del);
+
+  top.appendChild(noteTitle);
+  top.appendChild(actions);
+
+  const quote = document.createElement('p');
+  quote.className = 'bm-item-quote';
+  quote.textContent = bm.quote || bm.exactText || bm.chapterTitle || t('fallbackMarkedSpot');
+
+  item.appendChild(top);
+  item.appendChild(quote);
+
+  if (bm.note && bm.note.includes('\n')) {
+    const body = document.createElement('div');
+    body.className = 'bm-note-body';
+    body.textContent = bm.note;
+    item.appendChild(body);
+  }
+
+  const metaRow = document.createElement('div');
+  metaRow.className = 'bm-item-meta';
+  const chSpan = document.createElement('span');
+  chSpan.textContent = bm.chapterTitle || t('fallbackChapter', { n: bm.chapterIndex + 1 });
+  const timeSpan = document.createElement('span');
+  timeSpan.textContent = formatRelativeTime(bm.createdAt);
+  metaRow.appendChild(chSpan);
+  metaRow.appendChild(timeSpan);
+
+  item.appendChild(metaRow);
+  return item;
+}
+

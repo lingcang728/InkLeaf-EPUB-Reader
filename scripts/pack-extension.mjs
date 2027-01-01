@@ -43,8 +43,14 @@ export function validateExtensionDir(extDir = EXT_DIR) {
   if (manifest.manifest_version !== 3) {
     throw new Error('manifest_version must be 3');
   }
+  const csFiles = (manifest.content_scripts || []).flatMap((cs) => [
+    ...(cs.js || []),
+    ...(cs.css || []),
+  ]);
   const requiredFiles = [
     manifest.background?.service_worker,
+    manifest.action?.default_popup,
+    ...csFiles,
     ...Object.values(manifest.icons || {}),
     '_locales/en/messages.json',
     '_locales/zh_CN/messages.json',

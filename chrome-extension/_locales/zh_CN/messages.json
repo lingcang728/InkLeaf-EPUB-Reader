@@ -8,11 +8,11 @@
     "description": "中文短名"
   },
   "extDescription": {
-    "message": "纯本地深色 EPUB 书架与阅读器，原生 DOM 渲染完美兼容 Chrome 右侧 Ask Gemini 划词与截图问答，支持整文件夹导入。",
+    "message": "纯本地深色 EPUB 书架与阅读器（含工具栏迷你书架快跳），原生 DOM 兼容 Chrome Ask Gemini 划词与截图问答，支持全书搜索、高亮与笔记导出。",
     "description": "中文简介"
   },
   "actionTitle": {
-    "message": "打开墨叶阅读 (InkLeaf Reader)",
+    "message": "墨叶阅读 · 迷你书架",
     "description": "工具栏按钮提示"
   }
 }
